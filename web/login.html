@@ -1,0 +1,40 @@
+<section id="gate" aria-labelledby="gateTitle">
+  <dialog id="gateDialog" aria-labelledby="gateTitle">
+    <div class="gate-frame">
+      <header class="gate-top">
+        <div class="gate-brand">
+          <svg viewBox="0 0 44 44" width="44" height="44" aria-hidden="true">
+            <rect width="44" height="44" rx="12" fill="#95bc9c"/>
+            <path d="M11 13.5c5-2.4 8.5-.6 11 2.1 2.5-2.7 6-4.5 11-2.1v19c-4.5-2.1-8.3-.7-11 2.1-2.7-2.8-6.5-4.2-11-2.1V13.5Z" fill="#1d3027"/>
+            <path d="M16 18.5h3m-3 4h3m6-4h3m-3 4h3M22 16v18" stroke="#a7c9ad" stroke-width="1.6" stroke-linecap="round"/>
+          </svg>
+          <span id="gateBrand">拾页本地版</span>
+        </div>
+        <button id="gateLanguage" type="button" aria-label="English">English</button>
+      </header>
+      <main class="gate-main">
+        <div class="gate-card">
+          <h1 id="gateTitle">连接本机笔记库</h1>
+          <p id="gateDesc">正在准备笔记库，请稍候。</p>
+          <form id="gateForm" hidden novalidate>
+            <label id="gatePasswordLabel" for="gatePassword">密码</label>
+            <input id="gatePassword" name="password" type="password" autocomplete="current-password" spellcheck="false" required>
+            <label id="gateNextLabel" for="gateNext" hidden>新密码</label>
+            <input id="gateNext" name="next" type="password" autocomplete="new-password" spellcheck="false" hidden>
+            <label id="gateConfirmLabel" for="gateConfirm" hidden>再次输入密码</label>
+            <input id="gateConfirm" name="confirmation" type="password" autocomplete="new-password" spellcheck="false" hidden>
+            <button id="gateSubmit" type="submit">解锁</button>
+            <button id="gateCancel" type="button" hidden>取消</button>
+          </form>
+          <p id="gateStatus" role="status" aria-live="polite" hidden></p>
+          <p id="gateHelp">笔记和附件保存在此电脑的加密库中。</p>
+          <button id="gateRetry" type="button" hidden>重试</button>
+        </div>
+      </main>
+      <footer class="gate-footer">
+        <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 10h14v11H5ZM8 10V7a4 4 0 1 1 8 0v3M12 14v3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        <span id="gateLocal">本机加密存储</span>
+      </footer>
+    </div>
+  </dialog>
+</section>

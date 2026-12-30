@@ -1,0 +1,83 @@
+# 拾页本地版 · Tipo Notes Local 1.0.0
+
+[English](README.en.md) · [下载最新版](https://github.com/tipo0407/tipo-notes-local/releases/latest)
+
+**在自己的电脑上记笔记。** Mac App 和本机浏览器打开同一本加密笔记库。无需注册、联网或配置服务器。
+
+![虚构的山野手记，墨黑主题与紧凑列表](docs/notebooks.png)
+
+用文件夹和标签整理笔记，按标题或正文搜索。列表可只看标题与日期，也能切换到带缩略图的摘要。选中文字即可标色，图片支持行内查看和标注。左栏、列表和正文字号可分别调整。
+
+## 下载
+
+- [macOS · Tipo-Notes-Local-macOS.zip](https://github.com/tipo0407/tipo-notes-local/releases/latest/download/Tipo-Notes-Local-macOS.zip)（macOS 13+，Intel 与 Apple Silicon）
+- [Windows · Tipo-Notes-Local-Windows-x64.zip](https://github.com/tipo0407/tipo-notes-local/releases/latest/download/Tipo-Notes-Local-Windows-x64.zip)
+- [Linux · Tipo-Notes-Local-Linux-x64.tar.gz](https://github.com/tipo0407/tipo-notes-local/releases/latest/download/Tipo-Notes-Local-Linux-x64.tar.gz)
+- [SHA256SUMS.txt](https://github.com/tipo0407/tipo-notes-local/releases/latest/download/SHA256SUMS.txt)
+
+Mac App 使用本地临时签名，未经 Apple 公证。若 macOS 阻止打开，请保留系统保护，可以选择从源码构建。Windows 与 Linux 下载包启动本机网页，已交叉编译，尚未在对应系统实测。
+
+## 开始使用
+
+### Mac App
+
+1. 解压，将「拾页本地版」移入「应用程序」并打开。首次使用时，在 App 内设置至少 10 个字符的本机密码。**请妥善保存密码，遗失后无法找回。**
+2. 想在浏览器里写作，选择「笔记 → 在本机浏览器打开…」或按 ⌘O，用同一个密码解锁。
+3. 使用浏览器期间保持 App 开启。退出前先确认各个窗口都已保存。
+
+### Windows / Linux 浏览器版
+
+解压后，在 Windows 上双击 `tipo-notes-local.exe`，在 Linux 终端运行 `./tipo-notes-local`。程序会打开浏览器。使用期间请保留终端窗口。若浏览器没有自动打开，可在终端中加上 `--no-open` 查看启动链接。
+
+```sh
+./tipo-notes-local --no-open
+```
+
+首次创建笔记库请使用程序打开的页面或专用启动链接。请勿分享该链接。完成设置后，服务运行期间可以访问 `http://127.0.0.1:47831/`。语言默认中文，可在设置中切换英文。密码至少 10 个字符，遗失后无法找回。
+
+## 隐私与使用边界
+
+- 单用户、本机使用。服务只监听 `127.0.0.1`，不提供厂商云存储。
+- 笔记和附件加密保存在磁盘上。解锁后内容会在内存和界面中显示。文件数量、大小和修改时间等元数据可见。
+- 请使用可信设备和浏览器。移除附件后，旧附件文件可能仍留在本机资料库中。
+- 锁定只结束当前窗口的会话。每次解锁会话最长 12 小时。多个窗口同时修改同一条内容时，程序会保留冲突副本。
+- 修改密码会用新密码重新保护主密钥。旧的整库备份仍需用原密码打开。
+
+## 备份与恢复
+
+在左下角设置中选「导出全部笔记」。无附件时生成 `.json`，带附件时生成 `.tiponotes`。**这两种导出文件都未加密**，请妥善保管。用「导入文本或备份」可以把副本加入当前库，重复导入会新增笔记。
+
+如需保留加密状态，请先退出 App 或停止本机服务，再完整复制笔记库目录。各系统的默认位置如下。
+
+- macOS：`~/Library/Application Support/Tipo Notes Local/`
+- Windows：`%LOCALAPPDATA%\Tipo Notes Local\`
+- Linux：`${XDG_DATA_HOME:-~/.local/share}/Tipo Notes Local/`
+
+恢复时先退出程序，另存原库。将完整备份放到空的默认目录，或在启动前设置 `TIPO_NOTES_DATA_DIR` 指向单独恢复的目录。请保留 `vault.json`，避免与其他库混用。
+
+## 截图
+
+截图均使用虚构内容。
+
+选中文字后，可以直接在浮动工具栏设置文字颜色和底色。
+
+![浮动工具栏和高亮色板](docs/highlight.png)
+
+![英文编辑器示例](docs/editor-en.png)
+
+![首次设置示例](docs/setup.png)
+
+## 从源码构建
+
+需要 Go 1.26.0 或更新版本。
+
+```sh
+go test ./...
+go build -trimpath -o tipo-notes-local .
+```
+
+在已安装 Xcode 命令行工具的 macOS 上运行以下命令，可生成三个平台的发布包和校验文件。
+
+```sh
+bash tools/release.sh /绝对路径/输出目录
+```

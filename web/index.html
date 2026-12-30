@@ -1,0 +1,117 @@
+<!doctype html><html lang="zh-CN" data-theme="ink"><head>
+<meta name="tipo-version" content="VERSION_VALUE">
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#272727"><title data-ui-text="Tipo Notes Local">拾页本地版</title>
+<link rel="icon" href="data:,"><style>/*STYLE*/</style></head>
+<body>
+<main id="layout">
+  <aside id="sidebar">
+    <div class="side-top">
+      <label class="search"><span data-i="search"></span><input type="search" id="search" placeholder="搜索笔记" aria-label="搜索笔记" data-ui-placeholder="Search notes" data-ui-aria-label="Search notes"><kbd>⌘ K</kbd></label>
+      <button class="icon" data-do="sidebar" aria-label="收起侧栏" data-i="panel" data-ui-aria-label="Collapse sidebar"></button>
+    </div>
+    <div class="create"><button data-do="new" data-ui-text="New Note"><span data-i="plus"></span>新建笔记</button><button data-do="createMenu" aria-label="更多新建方式" data-i="down" data-ui-aria-label="More creation options"></button></div>
+    <div class="group" id="foldersHeading" data-ui-text="Folders">文件夹<button class="icon" data-do="addBook" aria-label="新建文件夹" data-i="plus" data-ui-aria-label="New folder"></button></div>
+    <nav id="nav" aria-label="文件夹与标签" data-ui-aria-label="Folders and tags"></nav>
+    <footer><div class="brand"><span id="brandIcon" aria-hidden="true"></span><b data-ui-text="Tipo Notes Local">拾页本地版</b></div><button class="sync" data-do="sync"></button><button class="icon" data-do="filters" data-i="more" aria-label="更多视图" title="更多视图" aria-haspopup="menu" aria-expanded="false" aria-controls="menu" data-ui-aria-label="More views" data-ui-title="More views"></button><button class="icon" aria-label="设置与备份" data-do="settings" data-i="settings" data-ui-aria-label="Settings and backup"></button></footer>
+  </aside>
+  <section id="listPane">
+    <header><button class="icon reveal" data-do="sidebar" data-i="panel" aria-label="展开侧栏" data-ui-aria-label="Expand sidebar"></button><h1></h1><span id="total"></span>
+      <button class="icon" data-do="sort" data-i="sort" aria-label="笔记排序" data-ui-aria-label="Sort notes"></button>
+      <button class="icon" data-do="view" aria-label="切换到摘要视图" data-ui-aria-label="Switch to summary view"></button>
+      <button class="icon compact" data-do="search" data-i="search" aria-label="搜索笔记" data-ui-aria-label="Search notes"></button>
+      <button class="icon compact" data-do="new" data-i="edit" aria-label="新建笔记" data-ui-aria-label="New Note"></button>
+    </header><div id="list"></div>
+  </section>
+  <section id="paper">
+    <header id="actions"></header>
+    <div id="toolbar" role="toolbar" aria-label="文本格式" data-ui-aria-label="Text formatting"></div>
+    <div id="scroll"><article>
+      <textarea id="title" rows="1" maxlength="300" placeholder="无标题笔记" aria-label="笔记标题" data-ui-placeholder="Untitled Note" data-ui-aria-label="Note title"></textarea>
+      <div id="meta"></div>
+      <div id="source"></div>
+      <section id="files" aria-label="附件" hidden data-ui-aria-label="Attachments"></section>
+      <div id="editor" role="textbox" aria-multiline="true" aria-label="笔记正文" contenteditable="true" spellcheck="false" data-placeholder="开始写吧，也可以在这里粘贴图片或附件…" data-ui-aria-label="Note body" data-ui-data-placeholder="Start writing, or paste images or attachments here…"></div>
+      <section id="photos" aria-label="图片" hidden data-ui-aria-label="Photo"></section>
+    </article></div>
+    <div id="none"></div>
+  </section>
+</main>
+<div id="shade" data-do="sidebar"></div><div id="selectionToolbar" role="toolbar" aria-label="选中文字的格式" hidden data-ui-aria-label="Format selected text"></div><div id="menu" hidden></div>
+<dialog id="modal"><form id="form"></form></dialog>
+<dialog id="photoDialog" aria-labelledby="photoPreviewTitle">
+  <div class="photo-preview-header">
+    <h2 id="photoPreviewTitle"></h2>
+    <button type="button" class="secondary" data-photo-zoom aria-pressed="false" data-ui-text="Actual size">原始大小</button>
+    <button type="button" class="secondary" data-photo-mark hidden data-ui-text="Annotate"><span data-i="edit" aria-hidden="true"></span>标注</button>
+    <button type="button" class="icon" data-photo-download data-i="download" aria-label="下载原件" data-ui-aria-label="Download original"></button>
+    <button type="button" class="icon" data-photo-remove data-i="trash" aria-label="移除附件" data-ui-aria-label="Remove attachment"></button>
+    <button type="button" class="icon" data-photo-close data-i="x" aria-label="关闭图片预览" autofocus data-ui-aria-label="Close photo preview"></button>
+  </div>
+  <div class="photo-viewport"><img id="photoPreview" alt=""></div>
+  <div id="photoPreviewStatus" role="status" hidden></div>
+  <div id="photoMarkPanel" hidden>
+    <div class="mark-tools">
+      <div class="mark-group" role="group" aria-label="标注工具" data-ui-aria-label="Annotation tools">
+        <button type="button" class="secondary" data-mark-tool="pen" aria-pressed="true" data-ui-text="Pen">画笔</button>
+        <button type="button" class="secondary" data-mark-tool="arrow" aria-pressed="false" data-ui-text="Arrow">箭头</button>
+        <button type="button" class="secondary" data-mark-tool="rect" aria-pressed="false" data-ui-text="Rectangle">矩形</button>
+        <button type="button" class="secondary" data-mark-tool="ellipse" aria-pressed="false" data-ui-text="Ellipse">椭圆</button>
+        <button type="button" class="secondary" data-mark-tool="text" aria-pressed="false" data-ui-text="Text">文字</button>
+      </div>
+      <div class="mark-group" role="group" aria-label="标注颜色" data-ui-aria-label="Annotation colors">
+        <button type="button" data-mark-color="red" aria-label="红色" aria-pressed="true" data-ui-aria-label="Red"></button>
+        <button type="button" data-mark-color="yellow" aria-label="黄色" aria-pressed="false" data-ui-aria-label="Yellow"></button>
+        <button type="button" data-mark-color="green" aria-label="绿色" aria-pressed="false" data-ui-aria-label="Green"></button>
+        <button type="button" data-mark-color="blue" aria-label="蓝色" aria-pressed="false" data-ui-aria-label="Blue"></button>
+        <button type="button" data-mark-color="white" aria-label="白色" aria-pressed="false" data-ui-aria-label="White"></button>
+        <button type="button" data-mark-color="black" aria-label="黑色" aria-pressed="false" data-ui-aria-label="Black"></button>
+      </div>
+      <select id="photoMarkWidth" aria-label="线条粗细" data-ui-aria-label="Line width"><option value="2" data-ui-text="Thin">细</option><option value="4" selected data-ui-text="Medium">中</option><option value="7" data-ui-text="Thick">粗</option></select>
+      <button type="button" class="secondary" data-mark-undo disabled data-ui-text="Undo"><span data-i="undo" aria-hidden="true"></span>撤销</button>
+    </div>
+    <input type="text" id="photoMarkText" maxlength="120" placeholder="输入文字，然后点选图片位置" aria-label="标注文字" hidden data-ui-placeholder="Enter text, then click a place on the photo" data-ui-aria-label="Annotation text">
+    <div class="photo-mark-stage"><canvas id="photoMarkCanvas" aria-label="图片标注画布" data-ui-aria-label="Photo annotation canvas"></canvas></div>
+    <div class="mark-footer">
+      <div id="photoMarkStatus" role="status" aria-live="polite"></div>
+      <div class="mark-actions">
+        <button type="button" class="secondary" data-mark-cancel data-ui-text="Cancel">取消</button>
+        <button type="button" class="primary" data-mark-save disabled data-ui-text="Save copy">保存副本</button>
+      </div>
+    </div>
+  </div>
+</dialog>
+<dialog id="textSizeDialog" aria-labelledby="textSizeTitle">
+  <h2 id="textSizeTitle" data-ui-text="Font size">字体大小<button type="button" class="icon" data-size-close data-i="x" aria-label="关闭" data-ui-aria-label="Close"></button></h2>
+  <div class="size-control">
+    <label for="sizeSidebar" data-ui-text="Folders">文件夹</label>
+    <button type="button" data-size-step="-1" aria-label="减小文件夹字号" data-ui-aria-label="Decrease folder font size">−</button>
+    <input id="sizeSidebar" type="range" data-size="sidebar" min="12" max="24" step="1" value="14">
+    <button type="button" data-size-step="1" aria-label="增大文件夹字号" data-ui-aria-label="Increase folder font size">＋</button>
+    <output for="sizeSidebar">14</output>
+  </div>
+  <div class="size-control">
+    <label for="sizeList" data-ui-text="Note list">笔记列表</label>
+    <button type="button" data-size-step="-1" aria-label="减小笔记列表字号" data-ui-aria-label="Decrease note list font size">−</button>
+    <input id="sizeList" type="range" data-size="list" min="12" max="24" step="0.5" value="14.5">
+    <button type="button" data-size-step="1" aria-label="增大笔记列表字号" data-ui-aria-label="Increase note list font size">＋</button>
+    <output for="sizeList">14.5</output>
+  </div>
+  <div class="size-control">
+    <label for="sizeBody" data-ui-text="Body">正文</label>
+    <button type="button" data-size-step="-1" aria-label="减小正文字号" data-ui-aria-label="Decrease body font size">−</button>
+    <input id="sizeBody" type="range" data-size="body" min="14" max="32" step="1" value="17">
+    <button type="button" data-size-step="1" aria-label="增大正文字号" data-ui-aria-label="Increase body font size">＋</button>
+    <output for="sizeBody">17</output>
+  </div>
+  <div class="size-actions">
+    <button type="button" class="secondary" data-size-reset data-ui-text="Reset defaults">恢复默认</button>
+    <button type="button" class="primary" data-size-close data-ui-text="Done">完成</button>
+  </div>
+</dialog>
+<input type="file" id="attachment" multiple hidden>
+<input type="file" id="photo" multiple hidden accept="image/jpeg,image/webp,image/png,image/heic,image/gif">
+<input type="file" id="restore" hidden accept=".txt,.md,.json,.tiponotes">
+<div id="toast" role="status" hidden></div>
+<script nonce="NONCE_VALUE">/*SCRIPT*/</script>
+</body></html>

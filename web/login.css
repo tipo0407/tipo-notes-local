@@ -1,0 +1,49 @@
+#gate{display:none}
+body.locked #gate{display:block;position:fixed;inset:0;background:#171a19;z-index:1000}
+body.locked #layout,body.locked #shade,body.locked #menu,body.locked #selectionToolbar{visibility:hidden}
+body.locked dialog:not(#gateDialog),body.locked dialog:not(#gateDialog)::backdrop{visibility:hidden}
+#gateDialog{
+  color:#f0f1ed;background:#171a19;border:0;box-shadow:none;border-radius:0;padding:0;
+  position:fixed;inset:0;width:100%;height:100%;height:100dvh;max-width:none;max-height:none;margin:0;
+  overflow:auto;font-family:-apple-system,BlinkMacSystemFont,"Helvetica Neue","PingFang SC",sans-serif
+}
+#gateDialog::backdrop{background:#171a19;backdrop-filter:none}
+.gate-frame{display:flex;flex-direction:column;min-height:100%;padding:32px clamp(20px,5vw,68px) 24px}
+#gateDialog .gate-top{height:auto;display:flex;align-items:center;justify-content:space-between;padding:0;gap:20px}
+.gate-brand svg{width:44px;height:44px}
+.gate-brand{display:flex;align-items:center;gap:12px;font-size:18px;font-weight:650;color:#f0f1ed}
+#gateDialog #gateLanguage{min-height:38px;font-size:13px;padding:8px 12px;color:#d8dcd5;border:1px solid #414b43;border-radius:7px}
+#gateDialog #gateLanguage:hover{background:#2a332d}
+.gate-main{flex:1;display:grid;place-items:center;padding:42px 0}
+.gate-card{width:min(100%,440px);padding:0 12px}
+#gateDialog h1{font-size:34px;font-weight:690;letter-spacing:-.6px;line-height:1.27;margin:0 0 12px;color:#f0f1ed}
+#gateDesc{font-size:15px;color:#bac3ba;line-height:1.65;margin-bottom:28px}
+#gateForm{display:flex;flex-direction:column;gap:8px;margin:0}
+#gateForm label{font-size:13px;color:#d6ddd6;margin-top:6px;font-weight:580}
+#gateForm input{
+  background:#252b27;border:1px solid #425047;color:#fff;border-radius:8px;height:47px;
+  width:100%;font-size:16px;padding:10px 13px;box-sizing:border-box;margin-bottom:7px;outline:none
+}
+#gateForm input:focus{border-color:#a8cdb0;box-shadow:0 0 0 2px #95bc9c35}
+#gateDialog #gateSubmit{
+  min-height:47px;margin:10px 0 3px;background:#95bc9c;color:#14291b;justify-content:center;
+  border:1px solid #95bc9c;border-radius:8px;font-weight:700;font-size:15px;padding:10px 15px
+}
+#gateDialog #gateSubmit:hover{background:#a9d1b1;border-color:#a9d1b1}
+#gateDialog #gateSubmit:disabled{opacity:.6;cursor:wait}
+#gateDialog #gateCancel,#gateDialog #gateRetry{
+  margin-top:7px;border:1px solid #425047;background:#252b27;min-height:40px;padding:8px 12px;
+  color:#d8e0d7;justify-content:center;border-radius:8px;font-size:14px
+}
+#gateDialog #gateStatus{font-size:13px;color:#e5aa9b;line-height:1.55;margin:13px 0}
+#gateDialog #gateStatus[data-kind="info"]{color:#b0c8b3}
+#gateDialog #gateHelp{font-size:12.5px;line-height:1.65;color:#9ba99d;margin-top:20px}
+#gateDialog .gate-footer{display:flex;align-items:center;justify-content:center;gap:7px;min-height:28px;color:#95aa9a;border:0;padding:0;font-size:12px}
+@media(max-width:540px){
+  .gate-frame{padding:20px 18px max(16px,env(safe-area-inset-bottom))}
+  .gate-brand{gap:8px;font-size:16px}.gate-brand svg{width:38px;height:38px}
+  .gate-card{padding:0 4px}
+  .gate-main{padding:32px 0 40px;place-items:start center}
+  #gateDialog h1{font-size:29px}
+  #gateDialog .gate-top{gap:10px}
+}
