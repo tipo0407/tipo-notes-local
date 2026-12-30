@@ -55,13 +55,13 @@ private final class LocalService {
     var onAddress: ((ServiceAddress) -> Void)?
     var onFailure: (() -> Void)?
 
-    func start() {
+    func start(pendingUpdate: Bool = false) {
         guard let executable = Bundle.main.url(forAuxiliaryExecutable: "notes-server") else {
             fail()
             return
         }
         process.executableURL = executable
-        process.arguments = ["--app"]
+        process.arguments = ["--app", "--no-reuse"] + (pendingUpdate ? ["--pending-update"] : [])
         process.standardInput = input
         process.standardOutput = output
         process.standardError = FileHandle.nullDevice
@@ -125,6 +125,25 @@ private final class LocalService {
         output.fileHandleForReading.readabilityHandler = nil
         try? input.fileHandleForWriting.close()
         try? output.fileHandleForReading.close()
+    }
+
+    func releaseUpdateHold() -> Bool {
+        guard !stopped, process.isRunning else { return false }
+        do {
+            try input.fileHandleForWriting.write(contentsOf: Data("ready\n".utf8))
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    func stopAndWait() async -> Bool {
+        stop()
+        let end = DispatchTime.now() + 20
+        while process.isRunning && DispatchTime.now() < end {
+            try? await Task.sleep(nanoseconds: 100_000_000)
+        }
+        return !process.isRunning
     }
 
     deinit { stop() }
@@ -227,6 +246,15 @@ private final class LocalNotesApp: NSObject, NSApplicationDelegate, WKNavigation
     private var initialPageLoaded = false
     private var browserNoticeShown = false
     private var quitToken: UUID?
+    private var downloads = Set<ObjectIdentifier>()
+    private var updateInProgress = false
+    private var applyingUpdate = false
+    private var exitingForUpdate = false
+    private var incomingUpdate: LocalUpdate.Handoff?
+    private var incomingWaitStarted = false
+    private var candidateTerminating = false
+    private var autoCheckAttempted = false
+    private static let automaticUpdateKey = "LocalAutomaticUpdateChecks"
     private var language = UserDefaults.standard.string(forKey: "NotebookLanguage") == "en" ? "en" : "zh-CN"
     private var theme = NotebookTheme(rawValue: UserDefaults.standard.string(forKey: "NotebookAppearance") ?? "") ?? .ink
     private var editorPreferences = EditorPreferences()
@@ -238,6 +266,15 @@ private final class LocalNotesApp: NSObject, NSApplicationDelegate, WKNavigation
     private var isLocalPage: Bool { address?.contains(view.url) == true }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        if CommandLine.arguments.dropFirst().first == "--tipo-local-replacing" {
+            guard let handoff = LocalUpdate.Handoff.incoming() else {
+                exitingForUpdate = true
+                NSApp.terminate(nil)
+                return
+            }
+            incomingUpdate = handoff
+            autoCheckAttempted = true
+        }
         let screen = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1400, height: 900)
         let size = NSSize(width: min(screen.width * 0.94, 1340), height: min(screen.height * 0.91, 900))
         window = NSWindow(contentRect: NSRect(origin: .zero, size: size),
@@ -264,8 +301,10 @@ private final class LocalNotesApp: NSObject, NSApplicationDelegate, WKNavigation
         window.contentView = view
         applyTheme(theme)
         setupMenu()
-        window.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
+        if incomingUpdate == nil {
+            window.makeKeyAndOrderFront(nil)
+            NSApp.activate(ignoringOtherApps: true)
+        }
         startService()
     }
 
@@ -295,13 +334,19 @@ private final class LocalNotesApp: NSObject, NSApplicationDelegate, WKNavigation
             guard let self, let newService, self.service === newService else { return }
             loading.removeFromSuperview()
             self.address = nil
-            self.service = nil
+            // Keep the provisional process so candidate shutdown can wait for
+            // it, even when startup failed before the address was emitted.
+            if self.incomingUpdate == nil { self.service = nil }
             self.serverFailed()
         }
-        newService.start()
+        newService.start(pendingUpdate: incomingUpdate != nil)
     }
 
     private func serverFailed() {
+        if incomingUpdate != nil {
+            terminateCandidate()
+            return
+        }
         presentRetry(
             text("无法连接本地笔记服务", "Couldn’t connect to the local notes service"),
             details: text("请重新启动本地服务以继续使用。", "Restart the local service to continue."),
@@ -371,11 +416,18 @@ private final class LocalNotesApp: NSObject, NSApplicationDelegate, WKNavigation
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        window.makeKeyAndOrderFront(nil)
+        guard incomingUpdate == nil else { return false }
+        window?.makeKeyAndOrderFront(nil)
         return true
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        if exitingForUpdate { return .terminateNow }
+        if incomingUpdate != nil {
+            terminateCandidate()
+            return .terminateCancel
+        }
+        guard !updateInProgress else { return .terminateCancel }
         guard quitToken == nil else { return .terminateLater }
         if browserNoticeShown {
             let token = UUID()
@@ -476,6 +528,14 @@ private final class LocalNotesApp: NSObject, NSApplicationDelegate, WKNavigation
         }
 
         let app = menu(text("拾页本地版", "Tipo Notes Local"))
+        add(app, text("检查更新…", "Check for Updates…"), "", #selector(checkUpdate), [])
+        if LocalUpdate.publicKey() != nil {
+            let automatic = NSMenuItem(title: text("自动检查更新", "Automatically Check for Updates"),
+                                       action: #selector(toggleAutomaticUpdates), keyEquivalent: "")
+            automatic.target = self
+            automatic.state = UserDefaults.standard.bool(forKey: Self.automaticUpdateKey) ? .on : .off
+            app.addItem(automatic)
+        }
         add(app, text("关于拾页本地版", "About Tipo Notes Local"), "",
             #selector(NSApplication.orderFrontStandardAboutPanel(_:)), [], native: true)
         app.addItem(.separator())
@@ -486,6 +546,7 @@ private final class LocalNotesApp: NSObject, NSApplicationDelegate, WKNavigation
 
         let notes = menu(text("笔记", "Notes"))
         add(notes, text("新建笔记", "New Note"), "n", #selector(newNote))
+        add(notes, text("从剪贴板收录网页…", "Clip Webpage from Clipboard…"), "l", #selector(clip), [.command, .option])
         add(notes, text("搜索笔记", "Search Notes"), "k", #selector(search))
         add(notes, text("保存", "Save"), "s", #selector(save))
         notes.addItem(.separator())
@@ -536,7 +597,7 @@ private final class LocalNotesApp: NSObject, NSApplicationDelegate, WKNavigation
     }
 
     private func run(_ command: String, _ value: String = "") {
-        guard isLocalPage else { return }
+        guard !applyingUpdate, incomingUpdate == nil, isLocalPage else { return }
         window.makeKeyAndOrderFront(nil)
         view.callAsyncJavaScript("await window.tipoCommand?.(command, value)",
                                  arguments: ["command": command, "value": value],
@@ -544,6 +605,11 @@ private final class LocalNotesApp: NSObject, NSApplicationDelegate, WKNavigation
     }
 
     @objc private func newNote() { run("new") }
+    @objc private func clip() {
+        guard !applyingUpdate, incomingUpdate == nil, isLocalPage else { return }
+        let value = NSPasteboard.general.string(forType: .string) ?? ""
+        run("clip", String(value.prefix(100_000)))
+    }
     @objc private func search() { run("search") }
     @objc private func save() { run("sync") }
     @objc private func importBackup() { run("import") }
@@ -553,12 +619,269 @@ private final class LocalNotesApp: NSObject, NSApplicationDelegate, WKNavigation
     @objc private func focus() { run("focus") }
     @objc private func sidebar() { run("sidebar") }
     @objc private func refreshNotes() {
+        guard !applyingUpdate, incomingUpdate == nil else { return }
         if service == nil {
             startService()
         } else if isLocalPage {
             run("refresh")
         } else if let address, !view.isLoading {
             view.load(URLRequest(url: address.initial, cachePolicy: .reloadIgnoringLocalCacheData))
+        }
+    }
+
+    @objc private func checkUpdate() {
+        beginUpdateCheck(automatic: false)
+    }
+
+    @objc private func toggleAutomaticUpdates() {
+        guard !updateInProgress, incomingUpdate == nil, LocalUpdate.publicKey() != nil else { return }
+        if UserDefaults.standard.bool(forKey: Self.automaticUpdateKey) {
+            UserDefaults.standard.set(false, forKey: Self.automaticUpdateKey)
+            setupMenu()
+            return
+        }
+        guard window.attachedSheet == nil else { return }
+        let alert = NSAlert()
+        alert.messageText = text("自动检查更新？", "Check for Updates Automatically?")
+        alert.informativeText = text(
+            "启用后，拾页本地版每次启动时将访问 GitHub 检查新版本。安装前仍会征求你的同意。",
+            "When enabled, Tipo Notes Local will contact GitHub at launch to check for new versions. It will always ask before installing."
+        )
+        alert.addButton(withTitle: text("启用", "Enable"))
+        alert.addButton(withTitle: text("取消", "Cancel"))
+        alert.beginSheetModal(for: window) { [weak self] answer in
+            guard let self, answer == .alertFirstButtonReturn else { return }
+            UserDefaults.standard.set(true, forKey: Self.automaticUpdateKey)
+            self.setupMenu()
+            self.autoCheckAttempted = true
+            self.beginUpdateCheck(automatic: true)
+        }
+    }
+
+    private func beginUpdateCheck(automatic: Bool) {
+        guard !updateInProgress, incomingUpdate == nil, quitToken == nil, window.attachedSheet == nil else { return }
+        guard let key = LocalUpdate.publicKey() else {
+            if !automatic {
+                let alert = NSAlert()
+                alert.messageText = text("请手动下载更新", "Download Updates Manually")
+                alert.informativeText = text(
+                    "当前版本未配置自动安装的发布验签公钥。可以在 GitHub 查看正式发布。",
+                    "This version has no release verification key for automatic installation. You can view official releases on GitHub."
+                )
+                alert.addButton(withTitle: text("打开发布页面", "Open Releases"))
+                alert.addButton(withTitle: text("取消", "Cancel"))
+                alert.beginSheetModal(for: window) { answer in
+                    if answer == .alertFirstButtonReturn { NSWorkspace.shared.open(LocalUpdate.releases) }
+                }
+            }
+            return
+        }
+
+        updateInProgress = true
+        Task { @MainActor in
+            defer { updateInProgress = false }
+            do {
+                let bytes = try await LocalUpdate.fetch(.manifest)
+                let release = try LocalUpdate.manifest(bytes, publicKey: key)
+                guard let current = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
+                      let currentBuild = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String,
+                      let build = Int(currentBuild) else { throw LocalUpdate.Problem.invalid }
+                guard try release.isNewer(than: current, build: build) else {
+                    if !automatic {
+                        showError(text("当前已是最新版本。", "You already have the latest version."))
+                    }
+                    return
+                }
+                guard window.attachedSheet == nil, window.isVisible else { return }
+                let install = await confirmUpdate(release)
+                if install {
+                    await installUpdate(release, manifest: bytes, key: key)
+                }
+            } catch {
+                if !automatic {
+                    let invalid = (error as? LocalUpdate.Problem) == .invalid
+                    showError(invalid
+                              ? text("更新发布签名或版本验证失败。", "The update's release signature or version is invalid.")
+                              : text("无法检查更新，请稍后重试。", "Unable to check for updates. Try again later."))
+                }
+            }
+        }
+    }
+
+    private func confirmUpdate(_ release: LocalUpdate.Manifest) async -> Bool {
+        await withCheckedContinuation { continuation in
+            let alert = NSAlert()
+            alert.messageText = text("发现新版本 \(release.version)", "Version \(release.version) Is Available")
+            alert.informativeText = text(
+                "将从 GitHub 下载并验证更新，保存当前版本的备份，然后重启。请先完成笔记编辑及文件操作，解锁笔记库，并锁定其他浏览器会话。",
+                "The update will be downloaded and verified from GitHub. The current version will be backed up before restarting. Finish edits and file operations, unlock the library and lock any other browser sessions."
+            )
+            alert.addButton(withTitle: text("安装并重启", "Install and Restart"))
+            alert.addButton(withTitle: text("稍后", "Later"))
+            alert.beginSheetModal(for: window) {
+                continuation.resume(returning: $0 == .alertFirstButtonReturn)
+            }
+        }
+    }
+
+    private var updateIdle: Bool {
+        initialPageLoaded && isLocalPage && !view.isLoading && window.attachedSheet == nil &&
+            window.isVisible && quitToken == nil && downloads.isEmpty && service != nil
+    }
+
+    private func installUpdate(_ release: LocalUpdate.Manifest, manifest: Data, key: Data) async {
+        var staged: UpdateInstaller.Prepared?
+        var exchanged = false
+        var stoppedService = false
+        var requiresRecovery = false
+        var handoff: LocalUpdate.Handoff?
+        var candidate: NSRunningApplication?
+        let current = Bundle.main.bundleURL
+        do {
+            guard updateIdle, await LocalUpdate.evaluate(view, "return !document.body.classList.contains('locked');") else {
+                throw LocalUpdate.Problem.busy
+            }
+            let archive = try await LocalUpdate.fetch(.archive)
+            guard archive.count == release.size else { throw LocalUpdate.Problem.invalid }
+            let prepared = try await Task.detached(priority: .userInitiated) {
+                try UpdateInstaller.prepare(archive: archive, manifest: manifest, expectedVersion: release.version,
+                                            current: current, publicKey: key)
+            }.value
+            staged = prepared
+            guard updateIdle, await LocalUpdate.ready(view), updateIdle else { throw LocalUpdate.Problem.busy }
+            applyingUpdate = true
+            guard await LocalUpdate.lock(view), await LocalUpdate.ready(view), updateIdle else {
+                throw LocalUpdate.Problem.busy
+            }
+            let rendezvous = try LocalUpdate.Handoff.create()
+            handoff = rendezvous
+            try UpdateInstaller.install(prepared)
+            exchanged = true
+
+            // EOF initiates normal server shutdown; never launch a replacement
+            // against a port held by the old or an independent server.
+            guard let service else { throw LocalUpdate.Problem.launchFailed }
+            stoppedService = true
+            guard await service.stopAndWait() else { throw LocalUpdate.Problem.serviceStillRunning }
+            let newApp = try await LocalUpdate.launch(rendezvous, at: current)
+            candidate = newApp
+            guard await LocalUpdate.wait(newApp, for: rendezvous), !newApp.isTerminated else {
+                throw LocalUpdate.Problem.launchFailed
+            }
+            try rendezvous.send(.commit, pid: newApp.processIdentifier)
+            UpdateInstaller.discard(prepared)
+            exitingForUpdate = true
+            NSApp.terminate(nil)
+            return
+        } catch {
+            if let failure = error as? UpdateInstaller.Failure, failure == .rollbackFailed {
+                requiresRecovery = true
+            }
+            if let candidate, let handoff {
+                try? handoff.send(.abort, pid: candidate.processIdentifier)
+                if !(await LocalUpdate.waitForExit(candidate)) {
+                    // The candidate has not admitted user input. Request an
+                    // ordinary application quit and wait for it to comply.
+                    _ = candidate.terminate()
+                    if !(await LocalUpdate.waitForExit(candidate)) {
+                        requiresRecovery = true
+                    }
+                }
+            }
+            if !requiresRecovery {
+                if let handoff { handoff.remove() }
+                if let staged {
+                    do {
+                        if exchanged { try UpdateInstaller.rollback(staged) }
+                        UpdateInstaller.discard(staged)
+                    } catch {
+                        requiresRecovery = true
+                    }
+                }
+            }
+
+            if applyingUpdate && !stoppedService { await LocalUpdate.unlock(view) }
+            applyingUpdate = false
+            if stoppedService, !requiresRecovery, let service, await service.stopAndWait() {
+                startService()
+            }
+            let message: String
+            if requiresRecovery {
+                message = text(
+                    "无法自动恢复旧版。请使用更新创建的历史版本备份恢复应用程序。",
+                    "The previous version could not be restored automatically. Use the version backup created by the updater to recover the app."
+                )
+            } else if (error as? LocalUpdate.Problem) == .busy {
+                message = text(
+                    "请先解锁笔记库，保存笔记，完成文件操作，并锁定其他浏览器会话后重试。",
+                    "Unlock the library, save edits, finish file operations and lock other browser sessions before trying again."
+                )
+            } else if (error as? LocalUpdate.Problem) == .serviceStillRunning {
+                message = text(
+                    "本地服务尚未正常退出，旧版已恢复。请等待服务退出后重新打开应用。",
+                    "The local service did not stop in time. The previous app was restored. Wait for the service to exit and reopen the app."
+                )
+            } else if let failure = error as? UpdateInstaller.Failure {
+                if failure == .unsupportedLocation {
+                    message = text("请先把拾页本地版放入可写的「应用程序」文件夹。", "Move Tipo Notes Local into a writable Applications folder before updating.")
+                } else {
+                    message = text("无法验证或安装更新。请检查正式发布并重试。", "Unable to verify or install the update. Check the official release and try again.")
+                }
+            } else if (error as? LocalUpdate.Problem) == .launchFailed {
+                message = text("新版未能正常启动，已恢复旧版。", "The replacement could not start. The previous app was restored.")
+            } else {
+                message = text("下载或验证更新失败，请稍后重试。", "Unable to download or verify the update. Try again later.")
+            }
+            showError(message)
+        }
+    }
+
+    private func waitForCommit(_ handoff: LocalUpdate.Handoff) {
+        guard !incomingWaitStarted else { return }
+        incomingWaitStarted = true
+        Task { @MainActor in
+            let pid = ProcessInfo.processInfo.processIdentifier
+            guard let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
+                  await LocalUpdate.healthy(view, version: version),
+                  (try? handoff.send(.ready, pid: pid)) != nil else {
+                terminateCandidate()
+                return
+            }
+            let end = DispatchTime.now() + 45
+            while DispatchTime.now() < end && !candidateTerminating {
+                if handoff.has(.abort, pid: pid) { break }
+                if handoff.has(.commit, pid: pid) {
+                    let released = service?.releaseUpdateHold() == true
+                    handoff.remove()
+                    incomingUpdate = nil
+                    window.makeKeyAndOrderFront(nil)
+                    NSApp.activate(ignoringOtherApps: true)
+                    if !released {
+                        service?.stop()
+                        service = nil
+                        address = nil
+                        serverFailed()
+                    }
+                    return
+                }
+                try? await Task.sleep(nanoseconds: 100_000_000)
+            }
+            terminateCandidate()
+        }
+    }
+
+    private func terminateCandidate() {
+        guard !candidateTerminating else { return }
+        candidateTerminating = true
+        Task { @MainActor in
+            if let service, !(await service.stopAndWait()) {
+                // EOF has already been sent. Preserve the still-running process
+                // rather than allow a second local service to start.
+                candidateTerminating = false
+                return
+            }
+            exitingForUpdate = true
+            NSApp.terminate(nil)
         }
     }
 
@@ -571,13 +894,14 @@ private final class LocalNotesApp: NSObject, NSApplicationDelegate, WKNavigation
     }
 
     @objc private func selectLanguage(_ item: NSMenuItem) {
+        guard !applyingUpdate, incomingUpdate == nil else { return }
         guard let code = item.representedObject as? String else { return }
         changeLanguage(code)
         run("language", code)
     }
 
     @objc private func lockNotes() {
-        guard isLocalPage else { return }
+        guard !applyingUpdate, incomingUpdate == nil, isLocalPage else { return }
         view.callAsyncJavaScript("await window.tipoLock?.()", arguments: [:], in: nil, in: .page) { [weak self] result in
             if case .failure = result {
                 self?.showError(self?.text("无法锁定笔记，请检查保存状态。", "Couldn’t lock notes. Check their save status.") ?? "")
@@ -586,6 +910,7 @@ private final class LocalNotesApp: NSObject, NSApplicationDelegate, WKNavigation
     }
 
     @objc private func openBrowser() {
+        guard !applyingUpdate, incomingUpdate == nil else { return }
         guard let address else {
             showError(text("本地笔记服务尚未就绪。", "The local notes service is not ready yet."))
             return
@@ -626,6 +951,8 @@ private final class LocalNotesApp: NSObject, NSApplicationDelegate, WKNavigation
             changeLanguage(String(action.dropFirst(9)))
         case "browser":
             openBrowser()
+        case "checkUpdate":
+            checkUpdate()
         default:
             if action.hasPrefix("theme:"), let choice = NotebookTheme(rawValue: String(action.dropFirst(6))) {
                 applyTheme(choice)
@@ -697,10 +1024,23 @@ private final class LocalNotesApp: NSObject, NSApplicationDelegate, WKNavigation
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        if isLocalPage { initialPageLoaded = true }
+        guard isLocalPage else { return }
+        initialPageLoaded = true
+        if let handoff = incomingUpdate {
+            waitForCommit(handoff)
+        } else if !autoCheckAttempted {
+            autoCheckAttempted = true
+            if UserDefaults.standard.bool(forKey: Self.automaticUpdateKey), LocalUpdate.publicKey() != nil {
+                beginUpdateCheck(automatic: true)
+            }
+        }
     }
 
     private func retryPage() {
+        if incomingUpdate != nil {
+            terminateCandidate()
+            return
+        }
         guard let address else { return }
         presentRetry(text("无法打开本地笔记", "Couldn’t open local notes"),
                      details: text("请检查服务后重试。", "Check the local service and try again.")) { [weak self] in
@@ -724,7 +1064,8 @@ private final class LocalNotesApp: NSObject, NSApplicationDelegate, WKNavigation
 
     func webView(_ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters,
                  initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping ([URL]?) -> Void) {
-        guard isLocalPage, trustedFrame(frame) else { completionHandler(nil); return }
+        guard !applyingUpdate, incomingUpdate == nil, isLocalPage,
+              trustedFrame(frame) else { completionHandler(nil); return }
         let panel = NSOpenPanel()
         panel.canChooseDirectories = parameters.allowsDirectories
         panel.canChooseFiles = !parameters.allowsDirectories
@@ -735,28 +1076,40 @@ private final class LocalNotesApp: NSObject, NSApplicationDelegate, WKNavigation
     }
 
     func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
+        downloads.insert(ObjectIdentifier(download))
         download.delegate = self
     }
 
     func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) {
+        downloads.insert(ObjectIdentifier(download))
         download.delegate = self
     }
 
     func download(_ download: WKDownload, decideDestinationUsing response: URLResponse,
                   suggestedFilename: String, completionHandler: @escaping (URL?) -> Void) {
-        guard let url = response.url, address?.containsDownload(url) == true else {
+        guard !applyingUpdate, incomingUpdate == nil,
+              let url = response.url, address?.containsDownload(url) == true else {
+            downloads.remove(ObjectIdentifier(download))
             completionHandler(nil)
             return
         }
         let panel = NSSavePanel()
         panel.nameFieldStringValue = (suggestedFilename as NSString).lastPathComponent
         panel.canCreateDirectories = true
-        panel.beginSheetModal(for: window) { answer in
+        panel.beginSheetModal(for: window) { [weak self] answer in
+            if answer != .OK || panel.url == nil {
+                self?.downloads.remove(ObjectIdentifier(download))
+            }
             completionHandler(answer == .OK ? panel.url : nil)
         }
     }
 
+    func downloadDidFinish(_ download: WKDownload) {
+        downloads.remove(ObjectIdentifier(download))
+    }
+
     func download(_ download: WKDownload, didFailWithError error: Error, resumeData: Data?) {
+        downloads.remove(ObjectIdentifier(download))
         if (error as NSError).code != NSURLErrorCancelled {
             showError(text("下载未完成，请重试。", "The download did not complete. Try again."))
         }

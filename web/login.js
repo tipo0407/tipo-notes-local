@@ -25,6 +25,8 @@
   let unlockWait = null
   let resolveUnlock = null
   let notesCommand, notesQuit, notesLock
+  let checkUpdateReady, setUpdateLock
+  let installing = false
 
   function setMessage(zh, en, kind='error') {
     message = zh ? [zh,en,kind] : null
@@ -113,7 +115,9 @@
   }
 
   function announceError(code, operation) {
-    if (code===401) {
+    if (code===409 && operation!=='setup') {
+      setMessage('正在更新拾页，请稍后重试。','An update is in progress. Try again shortly.')
+    } else if (code===401) {
       setMessage('密码不正确，请重试。','Incorrect password. Try again.')
     } else if (code===403 && operation==='setup') {
       setMessage('设置链接已失效，请重新启动应用程序。','The setup link has expired. Restart the application.')
@@ -133,7 +137,8 @@
   async function post(path, data, bearer=null) {
     const headers = {'X-Tipo-Notes':'1','Content-Type':'application/json'}
     if (bearer) headers.Authorization = 'Bearer '+bearer
-    return fetch(path,{method:'POST',headers,body:JSON.stringify(data),cache:'no-store',redirect:'error'})
+    const signal=path==='/api/update/prepare'?AbortSignal.timeout(8000):undefined
+    return fetch(path,{method:'POST',headers,body:JSON.stringify(data),cache:'no-store',redirect:'error',signal})
   }
 
   async function requestStatus() {
@@ -162,10 +167,12 @@
   async function openNotes() {
     if(loaded){hide();return}
     if(!loadingScripts) loadingScripts=(async()=>{
-      for(const path of ['/files.js','/sync.js','/notes.js'])await loadScript(path)
+      for(const path of ['/files.js','/sync.js','/markdown-it.min.js','/markdown.js','/notes.js'])await loadScript(path)
       notesCommand=window.tipoCommand
       notesQuit=window.tipoCanQuit
       notesLock=window.tipoLock
+      checkUpdateReady=window.tipoCanInstallUpdate
+      setUpdateLock=window.tipoSetUpdateLock
       installCommands()
       loaded=true
     })()
@@ -220,6 +227,25 @@
   }
 
   function installCommands() {
+    const unlocked=()=>loaded&&gate.hidden&&!!token&&!busy&&!unlockWait
+    window.tipoCanInstallUpdate=async()=>unlocked()&&await checkUpdateReady()&&unlocked()
+    window.tipoSetUpdateLock=value=>{
+      if(value===false){
+        if(installing&&token)void post('/api/update/cancel',{},token).catch(()=>{})
+        installing=false
+        return setUpdateLock?.(false)??true
+      }
+      if(value!==true||!unlocked()||!setUpdateLock(true))return false
+      installing=true
+      return true
+    }
+    window.tipoPrepareUpdate=async()=>{
+      if(!installing||!unlocked())return false
+      try {
+        const result=await post('/api/update/prepare',{},token)
+        return result.ok&&unlocked()&&installing
+      } catch {return false}
+    }
     window.tipoCommand=(cmd,arg)=>{
       if(cmd==='language'){
         if(gate.hidden&&notesCommand)return notesCommand(cmd,arg)
@@ -238,6 +264,15 @@
       return notesLock?.() ?? Promise.resolve(true)
     }
   }
+
+  // Closing a saved browser tab should not leave a phantom writer until expiry.
+  window.addEventListener('pagehide',event=>{
+    if(token&&!event.persisted&&!installing&&!window.tipoHasUnsaved?.()){
+      void fetch('/api/lock',{method:'POST',keepalive:true,redirect:'error',
+        headers:{'X-Tipo-Notes':'1','Content-Type':'application/json',Authorization:'Bearer '+token},
+        body:'{}'}).catch(()=>{})
+    }
+  })
 
   form.onsubmit=async event=>{
     event.preventDefault()

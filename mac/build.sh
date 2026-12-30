@@ -18,6 +18,8 @@ icons="$temp/TipoNotes.iconset"
 cache="$temp/cache"
 mkdir -p "$dest" "$app/Contents/MacOS" "$app/Contents/Resources" "$icons" "$cache"
 cp Info.plist "$app/Contents/"
+[[ -s UpdatePublicKey.txt ]] || { echo "Update public key missing" >&2; exit 1; }
+cp UpdatePublicKey.txt "$app/Contents/Resources/"
 cp ../THIRD_PARTY_NOTICES.md "$app/Contents/Resources/"
 cp "$server" "$app/Contents/MacOS/notes-server"
 chmod 755 "$app/Contents/MacOS/notes-server"
@@ -32,7 +34,7 @@ iconutil -c icns "$icons" -o "$app/Contents/Resources/TipoNotes.icns"
 
 for arch in arm64 x86_64; do
   swiftc -parse-as-library -swift-version 5 -O -target "$arch-apple-macos13.0" \
-    -module-cache-path "$cache" Main.swift -o "$temp/$arch"
+    -module-cache-path "$cache" Main.swift LocalUpdate.swift UpdateInstaller.swift -o "$temp/$arch"
 done
 lipo -create "$temp/arm64" "$temp/x86_64" -output "$app/Contents/MacOS/TipoNotesLocal"
 lipo "$app/Contents/MacOS/TipoNotesLocal" -verify_arch arm64 x86_64

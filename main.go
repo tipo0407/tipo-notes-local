@@ -105,14 +105,30 @@ func expose(url string, app, manual bool) {
 		fmt.Println("本地地址 · Local address", rootURL)
 	}
 }
-func run(app, manual bool) error {
+func waitForApp(s *server, input io.Reader, pending bool) {
+	if pending {
+		var ack [6]byte
+		if _, err := io.ReadFull(input, ack[:]); err != nil || string(ack[:]) != "ready\n" {
+			return
+		}
+		s.mu.Lock()
+		s.pendingUpdate = false
+		s.mu.Unlock()
+	}
+	_, _ = io.Copy(io.Discard, input)
+}
+
+func run(app, manual, exclusive, pending bool) error {
+	if pending && !app {
+		return errors.New("--pending-update requires --app")
+	}
 	dir, e := dataDir()
 	if e != nil || os.MkdirAll(dir, 0700) != nil {
 		return errors.New("无法打开本地目录 / Cannot access the local data directory")
 	}
 	l, e := net.Listen("tcp4", localAddress)
 	if e != nil {
-		if !running(dir) {
+		if exclusive || pending || !running(dir) {
 			return errors.New("本地端口 47831 不可用。请关闭其他实例后重试。 / Port 47831 unavailable. Close any other instance and retry.")
 		}
 		expose(rootURL, app, manual)
@@ -126,6 +142,7 @@ func run(app, manual bool) error {
 	if e != nil {
 		return errors.New("资料库配置缺失或损坏，已停止。请检查完整备份。 / Library metadata missing or damaged. Check your complete backup.")
 	}
+	s.pendingUpdate = pending
 	mark, _ := json.Marshal(map[string]string{"instance": s.instance})
 	if e = atomicWrite(filepath.Join(dir, "instance.json"), mark); e != nil {
 		return errors.New("无法写入本地目录 / Cannot write to local storage")
@@ -155,7 +172,7 @@ func run(app, manual bool) error {
 	go func() { done <- srv.Serve(l) }()
 	expose(url, app, manual)
 	if app {
-		go func() { io.Copy(io.Discard, os.Stdin); cancel() }()
+		go func() { defer cancel(); waitForApp(s, os.Stdin, pending) }()
 	} else {
 		fmt.Println("请保留此窗口，用 Ctrl+C 退出。Keep this window open. Press Ctrl+C to quit.")
 	}
@@ -172,8 +189,10 @@ func run(app, manual bool) error {
 func main() {
 	app := flag.Bool("app", false, "use the macOS application pipe")
 	noOpen := flag.Bool("no-open", false, "print a private URL instead of launching a browser")
+	exclusive := flag.Bool("no-reuse", false, "require a dedicated server for this application")
+	pending := flag.Bool("pending-update", false, "hold library access until the Mac app commits its update")
 	flag.Parse()
-	if err := run(*app, *noOpen); err != nil {
+	if err := run(*app, *noOpen, *exclusive, *pending); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}

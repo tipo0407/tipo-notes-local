@@ -1,0 +1,220 @@
+'use strict'
+
+// Public, synthetic browser smoke test for the local editor.
+// Run: node tools/test-editor.cjs /path/to/built-executable
+const assert = require('node:assert/strict')
+const { randomBytes } = require('node:crypto')
+const fs = require('node:fs/promises')
+const net = require('node:net')
+const os = require('node:os')
+const path = require('node:path')
+const { spawn } = require('node:child_process')
+const { chromium } = require('@playwright/test')
+
+const origin = 'http://127.0.0.1:47831'
+const setupPassword = `synthetic-${randomBytes(18).toString('hex')}`
+
+function fail(message) { throw new Error(message) }
+
+function assertPortFree() {
+  return new Promise((resolve, reject) => {
+    const socket = net.createConnection({ host: '127.0.0.1', port: 47831 })
+    socket.setTimeout(700)
+    socket.once('connect', () => { socket.destroy(); reject(new Error('Port 47831 is already occupied')) })
+    socket.once('timeout', () => { socket.destroy(); resolve() })
+    socket.once('error', error => {
+      socket.destroy()
+      if (error.code === 'ECONNREFUSED') resolve()
+      else reject(new Error('Could not verify that port 47831 is free'))
+    })
+  })
+}
+
+function waitForSetup(child) {
+  return new Promise((resolve, reject) => {
+    let output = ''
+    let settled = false
+    const timer = setTimeout(() => done(new Error('App did not return a setup link')), 4000)
+    function done(error, url) {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      child.stdout.off('data', onData)
+      child.stderr.off('data', onError)
+      child.off('exit', onExit)
+      error ? reject(error) : resolve(url)
+    }
+    function onData(chunk) {
+      output += chunk.toString()
+      const match = output.match(/http:\/\/127\.0\.0\.1:47831\/#setup=[A-Za-z0-9_-]+/)
+      if (match) done(null, match[0])
+    }
+    function onError() { done(new Error('App failed before returning a setup link')) }
+    function onExit() { done(new Error('App exited before returning a setup link')) }
+    child.stdout.on('data', onData)
+    child.stderr.on('data', onError)
+    child.on('exit', onExit)
+  })
+}
+
+async function waitUntilSaved(page) {
+  await page.waitForFunction(() => {
+    return typeof lib !== 'undefined' && lib.ready && lib.drafts.size === 0 && lib.status === '已保存'
+  }, null, { timeout: 4000 })
+}
+
+async function main() {
+  const executable = process.argv[2]
+  if (!executable) fail('Pass the built executable as the first argument')
+  const binary = path.resolve(executable)
+  await fs.access(binary)
+  await assertPortFree()
+
+  const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'tipo-notes-editor-'))
+  let child
+  let browser
+  try {
+    child = spawn(binary, ['--app', '--no-reuse'], {
+      env: { ...process.env, TIPO_NOTES_DATA_DIR: dataDir },
+      stdio: ['pipe', 'pipe', 'pipe']
+    })
+    const setupURL = await waitForSetup(child)
+    assert.equal(new URL(setupURL).origin, origin)
+
+    browser = await chromium.launch({ headless: true })
+    const context = await browser.newContext({viewport:{width:1280,height:850}})
+    context.setDefaultTimeout(4000)
+    await context.route('**/*', route => {
+      let url
+      try { url = new URL(route.request().url()) } catch { return route.abort() }
+      if (url.origin !== origin) return route.abort()
+      return route.continue()
+    })
+    await context.addInitScript(() => {
+      window.bridgeMessages=[]
+      Object.defineProperty(window, 'webkit', {
+        configurable: true,
+        value: { messageHandlers: { tipoLogin: { postMessage(message) { window.bridgeMessages.push(message) } } } }
+      })
+    })
+    const page = await context.newPage()
+    await page.goto(setupURL, { waitUntil: 'domcontentloaded' })
+    await page.locator('#gatePassword').fill(setupPassword)
+    await page.locator('#gateConfirm').fill(setupPassword)
+    await page.locator('#gateSubmit').click()
+    await page.locator('#gate').waitFor({state:'hidden'})
+    await waitUntilSaved(page)
+
+    await page.locator('[data-do="new"]:visible').first().click()
+    const title = `Synthetic editor check ${Date.now()}`
+    await page.locator('#title').fill(title)
+    const markdown = '- first synthetic item\n- second synthetic item'
+    await page.locator('#editor').click()
+    await page.locator('#editor').evaluate((el, text) => {
+      const clipboard = new DataTransfer()
+      clipboard.setData('text/plain', text)
+      el.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: clipboard }))
+    }, markdown)
+    await page.waitForFunction(() => document.querySelectorAll('#editor ul li').length >= 2, null, { timeout: 4000 })
+
+    assert.deepEqual(await page.locator('#editor ul li').allTextContents(), ['first synthetic item','second synthetic item'])
+    // Convert selected Markdown source through the editor's formatting menu.
+    await page.locator('[data-do="formatToolbar"]').click()
+    await page.locator('#editor').focus()
+    await page.locator('#editor').evaluate(el => {
+      el.textContent = '# selected synthetic heading\n\n- converted synthetic item'
+      el.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText' }))
+      const range = document.createRange()
+      range.selectNodeContents(el)
+      const selection = window.getSelection()
+      selection.removeAllRanges()
+      selection.addRange(range)
+      remember()
+    })
+    await page.locator('[data-do="formatMore"]').click()
+    await page.locator('#menu [data-format-command="markdown"]').click()
+    await page.waitForFunction(() => document.querySelector('#editor h2, #editor h3')?.textContent.includes('selected synthetic heading') &&
+      document.querySelector('#editor ul li')?.textContent.includes('converted synthetic item'), null, { timeout: 4000 })
+
+    // Drop an in-memory Markdown file; no fixture or user file is read.
+    await page.locator('#editor').focus()
+    await page.locator('#editor').evaluate(el => {
+      const range=document.createRange()
+      range.selectNodeContents(el)
+      range.collapse(false)
+      const selection=window.getSelection()
+      selection.removeAllRanges()
+      selection.addRange(range)
+      const file = new File(['# dropped synthetic heading\n\n- dropped item'], 'synthetic-note.md', { type: 'text/markdown' })
+      const transfer = new DataTransfer()
+      transfer.items.add(file)
+      el.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: transfer, clientX:-1,clientY:-1 }))
+    })
+    await page.waitForFunction(() => [...document.querySelectorAll('#editor h2,#editor h3')].some(el=>el.textContent.includes('dropped synthetic heading'))&&[...document.querySelectorAll('#editor li')].some(el=>el.textContent.includes('dropped item')), null, { timeout: 4000 })
+
+    await page.locator('[data-do="more"]').click()
+    await page.locator('#menu [role="menuitem"]').first().waitFor({ state: 'visible' })
+    await page.keyboard.press('Escape')
+    const sidebar = page.locator('[data-do="sidebar"]:visible').first()
+    const before = await page.locator('#layout').getAttribute('class')
+    await sidebar.click()
+    assert.notEqual(await page.locator('#layout').getAttribute('class'), before, 'sidebar should toggle collapsed state')
+    await sidebar.click()
+
+    await waitUntilSaved(page)
+    await page.reload()
+    await page.locator('#gatePassword').fill(setupPassword)
+    await page.locator('#gateSubmit').click()
+    await page.locator('#gate').waitFor({state:'hidden'})
+    await waitUntilSaved(page)
+    await page.waitForFunction(expected=>document.querySelector('#title').value===expected,title,{timeout:4000})
+    assert.match(await page.locator('#editor').innerText(), /dropped synthetic heading/)
+
+    // The update entry remains a local UI path; bridge messages are inert.
+    await page.locator('[data-do="settings"]').click()
+    await page.locator('#menu [role="menuitem"]').filter({ hasText: /检查更新|Check for updates/ }).click()
+    assert.ok(await page.evaluate(()=>window.bridgeMessages.includes('checkUpdate')))
+    const secondPage = await context.newPage()
+    await secondPage.goto(origin, { waitUntil: 'domcontentloaded' })
+    await secondPage.locator('#gatePassword').fill(setupPassword)
+    await secondPage.locator('#gateSubmit').click()
+    await secondPage.locator('#gate').waitFor({state:'hidden'})
+    await waitUntilSaved(secondPage)
+    assert.equal(await page.evaluate(()=>window.tipoCanInstallUpdate()),true)
+    assert.equal(await page.evaluate(()=>window.tipoSetUpdateLock(true)),true)
+    assert.equal(await page.evaluate(()=>window.tipoPrepareUpdate()),false,'another unlocked session must prevent update preparation')
+    assert.equal(await page.evaluate(()=>window.tipoSetUpdateLock(false)),true)
+    await secondPage.evaluate(()=>window.tipoLock())
+    await secondPage.locator('#gatePassword').waitFor({state:'visible'})
+    assert.equal(await page.evaluate(()=>window.tipoCanInstallUpdate()),true)
+    assert.equal(await page.evaluate(()=>window.tipoSetUpdateLock(true)),true)
+    assert.equal(await page.evaluate(()=>window.tipoPrepareUpdate()),true,'the sole unlocked session should prepare the update')
+    const cancelled=page.waitForResponse(response=>response.url()===origin+'/api/update/cancel')
+    assert.equal(await page.evaluate(()=>window.tipoSetUpdateLock(false)),true)
+    assert.ok((await cancelled).ok())
+
+    await page.evaluate(() => window.tipoLock())
+    await page.locator('#gatePassword').waitFor({ state: 'visible' })
+    assert.equal(await page.locator('#gateTitle').innerText(), '解锁笔记库')
+    await page.locator('#gatePassword').fill(setupPassword)
+    await page.locator('#gateSubmit').click()
+    await page.locator('#gate').waitFor({state:'hidden'})
+    await waitUntilSaved(page)
+    process.stdout.write('Synthetic editor smoke test passed.\n')
+  } finally {
+    if (browser) await browser.close().catch(() => {})
+    if (child && child.exitCode === null) {
+      child.stdin.end()
+      await new Promise(resolve => {
+        const timer = setTimeout(() => { child.kill('SIGTERM'); resolve() }, 3000)
+        child.once('exit', () => { clearTimeout(timer); resolve() })
+      })
+    }
+    await fs.rm(dataDir, { recursive: true, force: true })
+  }
+}
+
+main().catch(error => {
+  process.stderr.write(`Synthetic editor smoke test failed: ${error.message}\n`)
+  process.exitCode = 1
+})

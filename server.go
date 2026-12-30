@@ -15,7 +15,7 @@ import (
 	"time"
 )
 
-const version = "1.0.0"
+const version = "1.4.2"
 
 //go:embed web/*.js web/*.css web/*.html
 var assets embed.FS
@@ -43,6 +43,8 @@ type server struct {
 	header                     *header
 	store                      *Store
 	sessions                   map[string]time.Time
+	updateUntil                time.Time
+	pendingUpdate              bool
 	attempts                   int
 	retry                      time.Time
 }
@@ -66,6 +68,7 @@ func (s *server) expire(now time.Time) {
 		}
 	}
 	if len(s.sessions) == 0 && s.store != nil {
+		s.updateUntil = time.Time{}
 		clear(s.store.key)
 		s.store = nil
 	}
@@ -91,10 +94,12 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			io.WriteString(w, s.page)
 		case "/api/status":
 			s.mu.Lock()
+			s.expire(time.Now())
+			sessions := len(s.sessions)
 			ready := s.header != nil
 			s.mu.Unlock()
-			sendResult(w, 200, map[string]any{"ready": ready, "instance": s.instance, "version": version})
-		case "/login.css", "/login.js", "/notes.css", "/files.js", "/sync.js", "/notes.js":
+			sendResult(w, 200, map[string]any{"ready": ready, "instance": s.instance, "version": version, "sessions": sessions})
+		case "/login.css", "/login.js", "/notes.css", "/files.js", "/sync.js", "/markdown-it.min.js", "/markdown.js", "/notes.js":
 			if strings.HasSuffix(path, ".css") {
 				h.Set("Content-Type", "text/css; charset=utf-8")
 			} else {
@@ -177,6 +182,26 @@ func (s *server) dispatch(path, bearer string, body []byte, id string, index int
 	now := time.Now()
 	s.expire(now)
 	_, authed := s.sessions[bearer]
+	// Reserve the last step of an in-app replacement. Do not interrupt open
+	// browser sessions, and do not admit a new writer between check and exit.
+	// The reservation expires even if the app closes unexpectedly.
+	if path == "/api/update/prepare" || path == "/api/update/cancel" {
+		if !authed {
+			return 401, nil
+		}
+		if path == "/api/update/cancel" {
+			s.updateUntil = time.Time{}
+			return 200, nil
+		}
+		if len(s.sessions) != 1 {
+			return 409, nil
+		}
+		s.updateUntil = now.Add(time.Minute)
+		return 200, nil
+	}
+	if (s.pendingUpdate || s.updateUntil.After(now)) && (path == "/api/setup" || path == "/api/unlock" || path == "/api/password") {
+		return 409, nil
+	}
 	switch path {
 	case "/api/sync":
 		if !authed {

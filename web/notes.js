@@ -25,6 +25,8 @@ function applyStaticLanguage(){
   document.documentElement.lang=language
   for(const update of staticLanguageItems)update()
 }
+const isMacApp=Boolean(window.webkit?.messageHandlers?.tipoLogin)
+const clipShortcut=isMacApp?'⌥ ⌘ L':'⇧ ⌘ L'
 function notifyLanguage(){window.webkit?.messageHandlers?.tipoLogin?.postMessage('language:'+language)}
 applyStaticLanguage()
 const themes={get ink(){return ui('墨黑','Ink Black')},get graphite(){return ui('石墨','Graphite')},get white(){return ui('亮白','Bright White')},get paper(){return ui('暖纸','Warm Paper')},get mint(){return ui('青绿','Jade')},get system(){return ui('跟随系统','System')}}
@@ -134,6 +136,7 @@ const lib = new Library(), icons = {
   justifyCenter:'M4 5h16M7 10h10M4 15h16M7 20h10',
   justifyRight:'M4 5h16M10 10h10M4 15h16M10 20h10',
   code:'m8 6-6 6 6 6m8-12 6 6-6 6m-3-16-2 20',
+  markdown:'M3 6h18v12H3ZM6 14v-4l2 2 2-2v4m5-4v4m-2-2 2 2 2-2',
   insertUnorderedList:'M9 5h12M9 12h12M9 19h12M3 5h1M3 12h1M3 19h1',
   insertOrderedList:'M10 5h11M10 12h11M10 19h11M3 4l2-1v6M3 14c0-3 6-2 3 2l-3 4h4',
   table:'M3 4h18v16H3ZM3 9h18M3 15h18M9 4v16M15 4v16',
@@ -230,6 +233,8 @@ const filters = {get all(){return [ui('全部笔记','All Notes'),'note']},get s
 let filter='all', query='', current=localStorage.getItem('last-note')||'welcome', sort=localStorage.getItem('note-order')||'updated'
 let view=localStorage.getItem('note-view')==='summary'?'summary':'compact'
 let showExamples=localStorage.getItem('show-examples')==='yes'
+let formatToolbarOpen=localStorage.getItem('note-format-toolbar')==='yes'
+let tagsOpen=localStorage.getItem('note-tags-open')==='yes'
 let loaded, notes=[], books={}, tags=[], timer, selection, composing=false
 const ids = (...list)=>[...new Set(list.flat())]
 function get(id) {
@@ -355,6 +360,10 @@ function clean(raw,display=false) {
       k='span'
     }
     let attrs=styles.length?' style="'+styles.join('; ')+';"':''
+    if(k==='ol'){
+      const start=node.getAttribute('start')
+      if(/^\d{1,9}$/.test(start||''))attrs+=' start="'+Number(start)+'"'
+    }
     if(k==='td'||k==='th')for(const name of ['rowspan','colspan']){
       const size=node.getAttribute(name)
       if(/^\d{1,3}$/.test(size||'')&&Number(size)>1)attrs+=' '+name+'="'+Number(size)+'"'
@@ -381,6 +390,7 @@ function summary(doc){
 function shortTime(ts,full=false){
   if(!ts)return ui('示例',"Example")
   const d=new Date(ts),now=new Date(),t=n=>String(n).padStart(2,'0')
+  if(!Number.isFinite(d.getTime()))return ui('时间未知',"Unknown time")
   const time=t(d.getHours())+':'+t(d.getMinutes())
   if(!full&&d.toDateString()===now.toDateString())return time
   if(language==='en')return d.toLocaleDateString('en',{month:'short',day:'numeric',...(full||d.getFullYear()!==now.getFullYear()?{year:'numeric'}:{})})+(full?'  '+time:'')
@@ -433,8 +443,13 @@ function drawNav(){
   const active=document.activeElement
   const nav=active?.closest('#nav')
   const key=nav&&(active.dataset.do?'do':active.dataset.filter?'filter':'')
+  const tagLabel=ui('标签',"Tags")
+  const visibleTag=!tagsOpen&&filter.startsWith('tag:')&&tags.includes(filter.slice(4))?filter.slice(4):''
   $('#nav').innerHTML=folderRows()+
-    (tags.length?ui('<div class="group">标签</div><div class="taglist">',"<div class=\"group\">Tags</div><div class=\"taglist\">")+tags.map(t=>navRow('tag:'+t,'tag',t)).join('')+'</div>':'')
+    (tags.length?'<button class="group tag-heading" data-do="toggleTags" aria-expanded="'+tagsOpen+'" aria-controls="sidebarTags">'+
+      '<span>'+tagLabel+'</span>'+icon('down')+'</button>'+
+      '<div class="taglist" id="sidebarTags"'+(tagsOpen?'':' hidden')+'>'+tags.filter(t=>t!==visibleTag).map(t=>navRow('tag:'+t,'tag',t)).join('')+'</div>'+
+      (visibleTag?'<div class="taglist">'+navRow(filter,'tag',visibleTag)+'</div>':''):'')
   if(key)nav.querySelector('[data-'+key+'="'+CSS.escape(active.dataset[key])+'"]')?.focus({preventScroll:true})
 }
 function drawView(){
@@ -516,9 +531,7 @@ $('#toolbar').innerHTML = ui('<button data-do="type" title="段落样式"><span 
   toolbarGroup([['bold',ui('粗体 ⌘B',"Bold ⌘B")],['italic',ui('斜体 ⌘I',"Italic ⌘I")],['strikeThrough',ui('删除线',"Strikethrough")]])+
   paletteButton('textColor',ui('文字颜色',"Text Color"),defaultInk)+paletteButton('highlight',ui('高亮／背景色',"Highlight / Background"),'none')+
   ui('<button class="icon" data-do="formatMore" title="更多格式" aria-label="更多格式" aria-expanded="false" aria-haspopup="menu" aria-controls="menu">',"<button class=\"icon\" data-do=\"formatMore\" title=\"More formatting\" aria-label=\"More formatting\" aria-expanded=\"false\" aria-haspopup=\"menu\" aria-controls=\"menu\">")+icon('more')+'</button>'+
-  toolbarGroup([null])+
-  ui('<button class="icon" data-do="insertMenu" title="插入内容" aria-label="插入内容" aria-expanded="false" aria-haspopup="menu" aria-controls="menu">',"<button class=\"icon\" data-do=\"insertMenu\" title=\"Insert content\" aria-label=\"Insert content\" aria-expanded=\"false\" aria-haspopup=\"menu\" aria-controls=\"menu\">")+icon('plus')+'</button>'+
-  toolbarGroup([['task',ui('待办清单',"Checklist")],['insertUnorderedList',ui('项目列表',"Bulleted list")],['insertOrderedList',ui('编号列表',"Numbered list")],['link',ui('插入链接',"Insert link")],null,
+  toolbarGroup([null,['task',ui('待办清单',"Checklist")],['insertUnorderedList',ui('项目列表',"Bulleted list")],['insertOrderedList',ui('编号列表',"Numbered list")],['link',ui('插入链接',"Insert link")],null,
     ['undo',ui('撤销 ⌘Z',"Undo ⌘Z")],['redo',ui('重做 ⇧⌘Z',"Redo ⇧⌘Z")]])
 const selectionToolbar=$('#selectionToolbar')
 selectionToolbar.innerHTML=toolbarGroup([['bold',ui('粗体 ⌘B',"Bold ⌘B")],['italic',ui('斜体 ⌘I',"Italic ⌘I")],['underline',ui('下划线 ⌘U',"Underline ⌘U")],['strikeThrough',ui('删除线',"Strikethrough")],null])+
@@ -546,37 +559,72 @@ const statusEnglish={
 function localStatus(value){
   if(language!=='en')return value
   const upload=String(value).match(/^正在保存附件 (\d+)%$/)
-  return upload?'Saving attachment '+upload[1]+'%':statusEnglish[value]||value
+  return upload?'Saving attachment '+upload[1]+'%':Object.hasOwn(statusEnglish,value)?statusEnglish[value]:value
 }
 function signal(){
-  const good=lib.status==='已保存', s=$('.sync')
-  const status=unsaved?'笔记过大':lib.status
+  const s=$('.sync'),status=unsaved?'笔记过大':lib.status
+  const good=status==='已保存'
   const label=localStatus(status)
   s.innerHTML=icon(good?'check':'refresh')+'<span>'+esc(label)+'</span>'
   s.setAttribute('aria-label',label)
-  s.classList.toggle('warn',!lib.online&&lib.status!=='连接中')
+  const warn=unsaved||!lib.online&&lib.status!=='连接中'
+  s.classList.toggle('warn',warn)
   s.title=label+' · '+(lib.last?ui('上次保存检查 ',"Last save check ")+shortTime(lib.last,true):ui('查看本机状态',"View local status"))
-  document.querySelectorAll('[data-do=sync].compact').forEach(el=>{el.title=label;el.classList.toggle('warn',!lib.online);el.innerHTML=icon(good?'check':'refresh')})
+  document.querySelectorAll('#listPane [data-do=sync],#actions [data-do=sync]').forEach(el=>{
+    el.title=s.title;el.setAttribute('aria-label',label);el.classList.toggle('warn',warn)
+    el.innerHTML=icon(good?'check':'refresh')
+    if(el.classList.contains('actions-sync'))el.hidden=!warn&&good
+  })
+}
+function actionMenuButton(k,label,act){
+  const open=menuOrigin?.dataset.do===act&&!$('#menu').hidden
+  return '<button class="icon" data-do="'+act+'" title="'+esc(label)+'" aria-label="'+esc(label)+'" aria-expanded="'+open+'" aria-haspopup="menu" aria-controls="menu">'+icon(k)+'</button>'
+}
+function updateFormatToolbar(){
+  const n=cur(),visible=!!n&&!n.trash&&formatToolbarOpen
+  $('#toolbar').hidden=!visible
+  const button=$('#actions [data-do=formatToolbar]')
+  if(button)button.setAttribute('aria-expanded',String(visible))
+}
+function updateFocusAction(){
+  const button=$('#actions [data-do=focus]')
+  if(!button)return
+  const focus=layout.classList.contains('focus'),label=focus?ui('退出专注模式',"Exit focus mode"):ui('专注模式',"Focus mode")
+  button.innerHTML=icon(focus?'shrink':'expand')
+  button.setAttribute('aria-label',label);button.title=label
+  button.setAttribute('aria-pressed',String(focus))
 }
 function actions(){
-  const n=cur(),focus=layout.classList.contains('focus')
-  $('#actions').innerHTML=ib('back',ui('返回列表',"Back to list"),'back','compact')+
-    (n?ui('<button class="crumb" data-do="move" title="移动笔记 · ',"<button class=\"crumb\" data-do=\"move\" title=\"Move note · ")+esc(bookPath(keyFor(n)))+'" '+(n.trash?'disabled':'')+'>'+icon(keyFor(n)==='inbox'?'folder':'book')+'<span>'+esc(bookPath(keyFor(n)))+'</span>'+icon('down')+'</button>':'')+
-    '<span class="spacer"></span>'+ib('mac',ui('本机状态',"Local status"),'sync','compact')+
-    (n?n.trash?ui('<button class="secondary" data-do="untrash">恢复</button>',"<button class=\"secondary\" data-do=\"untrash\">Restore</button>")+ib('trash',ui('永久删除',"Delete permanently"),'purge','danger'):
-      ib('star',n.star?ui('取消星标',"Unstar"):ui('添加星标',"Star"),'star',n.star?'star':'')+ib(n.pin?'pin':'pin',n.pin?ui('取消置顶',"Unpin"):ui('置顶笔记',"Pin note"),'pin',n.pin?'active':'')+'<span class="sep"></span>':'')+
-    ib(focus?'shrink':'expand',focus?ui('退出专注模式',"Exit focus mode"):ui('专注模式',"Focus mode"),'focus','expand')+(n&&!n.trash?ib('more',ui('更多操作',"More actions"),'more'):'')
+  const n=cur(),bar=$('#actions')
+  const active=bar.contains(document.activeElement)?document.activeElement.dataset.do:''
+  const path=n?esc(bookPath(keyFor(n))):''
+  const folderLabel=ui('移动笔记 · ',"Move note · ")+path
+  const formatLabel=ui('文本格式',"Text formatting")
+  bar.innerHTML=ib('back',ui('返回列表',"Back to list"),'back','paper-back')+
+    (n?'<button class="crumb" data-do="move" title="'+folderLabel+'" aria-label="'+folderLabel+'" '+(n.trash?'disabled':'')+'>'+icon(keyFor(n)==='inbox'?'folder':'book')+'<span>'+path+'</span>'+icon('down')+'</button>':'')+
+    '<span class="spacer"></span>'+ib('mac',ui('本机状态',"Local status"),'sync','actions-sync')+
+    (n?n.trash?ui('<button class="secondary" data-do="untrash">恢复</button>',"<button class=\"secondary\" data-do=\"untrash\">Restore</button>"):
+      '<button class="icon format-toggle" data-do="formatToolbar" title="'+formatLabel+'" aria-label="'+formatLabel+'" aria-controls="toolbar" aria-expanded="false">Aa</button>'+
+      actionMenuButton('plus',ui('插入内容',"Insert content"),'insertMenu'):'')+
+    (n||layout.classList.contains('focus')?ib('expand',ui('专注模式',"Focus mode"),'focus','expand'):'')+
+    (n?actionMenuButton('more',ui('更多操作',"More actions"),'more'):'')
+  updateFormatToolbar()
+  updateFocusAction()
   signal()
+  if(active)bar.querySelector('[data-do="'+CSS.escape(active)+'"]')?.focus({preventScroll:true})
 }
 function meta(){
   const n=cur()
   if(!n)return
-  $('#meta').innerHTML='<span>'+(n.updated?shortTime(n.updated,true):ui('示例笔记',"Example Note"))+'</span><span>·</span><span>'+summary(n).text.replace(/[\s\uDC00-\uDFFF]/g,'').length+ui(' 字</span>'," characters</span>")+
+  $('#meta').innerHTML='<span>'+(n.updated?shortTime(n.updated,true):ui('示例笔记',"Example Note"))+'</span>'+
+    (n.star?'<span class="note-state star" role="img" aria-label="'+ui('已加星标',"Starred")+'" title="'+ui('已加星标',"Starred")+'">'+icon('star')+'</span>':'')+
+    (n.pin?'<span class="note-state" role="img" aria-label="'+ui('已置顶',"Pinned")+'" title="'+ui('已置顶',"Pinned")+'">'+icon('pin')+'</span>':'')+
     n.tags.map(t=>'<button class="label" data-filter="tag:'+esc(t)+'"># '+esc(t)+'</button>').join('')+
-    (!n.trash?ui('<button data-do="tags" title="编辑标签" aria-label="编辑标签">',"<button data-do=\"tags\" title=\"Edit tags\" aria-label=\"Edit tags\">")+icon('tag')+(n.tags.length?'':ui('添加标签',"Add tags"))+'</button>':'')
+    (!n.trash&&n.tags.length?ui('<button data-do="tags" title="编辑标签" aria-label="编辑标签">',"<button data-do=\"tags\" title=\"Edit tags\" aria-label=\"Edit tags\">")+icon('edit')+'</button>':'')
 }
 function resizeTitle(){ titleField.style.height='auto';titleField.style.height=titleField.scrollHeight+'px' }
 function drawEditor(force=false){
+  if(composing||unsaved)return
   const n=cur()
   $('#paper').classList.toggle('blank',!n)
   $('#paper').classList.toggle('trash',!!n?.trash)
@@ -609,6 +657,7 @@ function drawEditor(force=false){
   requestAnimationFrame(resizeTitle)
 }
 function draw(force=false){
+  if(composing||unsaved)return
   collect()
   if(!filters[filter]&&!books[filter]&&!filter.startsWith('tag:'))filter='all'
   drawNav()
@@ -617,17 +666,20 @@ function draw(force=false){
   drawList(rows);drawEditor(force)
 }
 function openNote(id,focus=false) {
+  if(composing||unsaved||updateLocked)return
   flushEdits();current=id;localStorage.setItem('last-note',id)
   layout.classList.add('detail');layout.classList.remove('drawer')
   draw(true)
   if(focus)titleField.focus()
 }
 function navigate(f) {
+  if(composing||unsaved||updateLocked)return
   flushEdits();filter=f;query='';$('#search').value=''
   layout.classList.remove('drawer','detail','focus');current=''
   draw(true);$('#list').scrollTop=0
 }
 function create(extra={}) {
+  if(composing||unsaved||updateLocked)return
   const id=crypto.randomUUID()
   const n={...blank(books[filter]?filter:'inbox'),star:filter==='star',tags:filter.startsWith('tag:')?[filter.slice(4)]:[],...extra}
   n.book=keyFor(n)
@@ -647,7 +699,7 @@ function change(patch,typing=false){
 }
 function changeNote(target,patch,typing=false){
   const original=typing&&target===current&&mediaTarget===target&&loaded?.kind==='note'?loaded:get(target)
-  if(original?.kind!=='note'||(unsaved&&!typing))return false
+  if(original?.kind!=='note'||updateLocked||composing&&typing||(unsaved&&!typing))return false
   const now=Date.now()
   const edited=original.demo||['title','html','link','files'].some(k=>Object.hasOwn(patch,k))
   const n={...original,book:original.demo?keyFor(original):original.book,...patch,created:original.demo?now:original.created,updated:edited?now:original.updated,demo:false}
@@ -660,7 +712,7 @@ function changeNote(target,patch,typing=false){
 }
 function capture(){
   const n=mediaTarget===current?loaded:cur()
-  if(!n||n.trash)return
+  if(updateLocked||composing||!n||n.trash)return
   if(editor.innerHTML==='<br>')editor.innerHTML=''
   prepareToggles()
   change({title:titleField.value,html:clean(editor.innerHTML)},true)
@@ -677,7 +729,7 @@ function restoreEditorSelection(){
 }
 let pendingInk=null
 function format(cmd,value){
-  if(!cur()||cur().trash)return
+  if(updateLocked||composing||!cur()||cur().trash)return
   restoreEditorSelection()
   // CSS mode normalizes browser colour output to editable inline spans.
   // Other commands retain their native semantic elements.
@@ -896,12 +948,13 @@ function colorMenu(anchor,highlight=false){
 function formatMoreMenu(anchor){
   remember()
   const commands=[
-    ['underline',ui('下划线',"Underline"),'⌘ U'],['removeFormat',ui('清除格式',"Clear formatting")],null,
+    ['underline',ui('下划线',"Underline"),'⌘ U'],['removeFormat',ui('清除格式',"Clear formatting")],
+    ['markdown',ui('按 Markdown 排版',"Format as Markdown")],null,
     ['justifyLeft',ui('左对齐',"Align left")],['justifyCenter',ui('居中',"Center")],['justifyRight',ui('右对齐',"Align right")]
   ]
   const markup=commands.map(item=>item?'<button data-format-command="'+item[0]+'" role="menuitem" tabindex="-1">'+icon(item[0])+
     '<span class="ellipsis">'+item[1]+'</span>'+(item[2]?'<kbd>'+item[2]+'</kbd>':'')+'</button>':'<hr role="separator">').join('')
-  presentMenu(anchor,markup,opt=>format(opt.dataset.formatCommand),undefined,ui('更多格式',"More formatting"),anchor)
+  presentMenu(anchor,markup,opt=>opt.dataset.formatCommand==='markdown'?formatSelectionMarkdown():format(opt.dataset.formatCommand),undefined,ui('更多格式',"More formatting"),anchor)
 }
 // The controls are rebuilt for editing and never serialized.
 function blockRange(){
@@ -914,6 +967,70 @@ function selectEditorRange(range){
   editor.focus()
   const active=window.getSelection();active.removeAllRanges();active.addRange(range)
   remember()
+}
+function plainSelectionText(range){
+  const plain=el=>/^(div|p|br|span)$/.test(el.localName)&&(!el.attributes.length||
+    el.localName==='span'&&el.attributes.length===1&&el.className==='Apple-converted-space'&&/^[ \u00a0]+$/.test(el.textContent))
+  for(const boundary of [range.startContainer,range.endContainer]){
+    for(let el=elementAt(boundary);el&&el!==editor;el=el.parentElement){
+      if(!plain(el)||Array.from(el.querySelectorAll('*')).some(child=>!plain(child)))return null
+    }
+  }
+  const fragment=range.cloneContents()
+  if(Array.from(fragment.querySelectorAll('*')).some(el=>!plain(el)))return null
+  function read(parent){
+    // A placeholder BR in an empty browser-generated line adds no text.
+    if(parent.nodeType===1&&parent.matches('div,p')&&parent.childNodes.length===1&&parent.firstChild.localName==='br')return ''
+    let text='',seen=false,afterBlock=false
+    for(const child of parent.childNodes){
+      const block=child.nodeType===1&&child.matches('div,p')
+      const part=child.nodeType===3?child.nodeValue:child.localName==='br'?'\n':read(child)
+      if(!block&&!part)continue
+      if(seen&&(afterBlock||block&&!text.endsWith('\n')))text+='\n'
+      text+=part;seen=true;afterBlock=block
+    }
+    return text
+  }
+  return read(fragment).replace(/\u00a0/g,' ')
+}
+function canInsertNoteText(){return !updateLocked&&!locking&&!pendingImports&&!composing&&!unsaved&&lib.ready&&cur()&&!cur().trash&&editor.isContentEditable}
+function activeEditorRange(){
+  const active=window.getSelection()
+  if(!active.rangeCount)return null
+  const range=active.getRangeAt(0)
+  return editor.contains(range.commonAncestorContainer)?range.cloneRange():null
+}
+function insideCode(range){
+  return [range.startContainer,range.endContainer].some(node=>elementAt(node)?.closest('pre,code'))
+}
+function insertNoteText(text,markup,range){
+  if(!canInsertNoteText()||!range||!editor.contains(range.commonAncestorContainer))return false
+  const body=cur().html
+  if(markup===null&&new Blob([body,text]).size>HTML_MAX){
+    toast(ui('粘贴内容太长，请分篇保存',"Pasted text is too long. Split it into multiple notes."));return false
+  }
+  const estimate=markup??esc(text).replace(/[ \t]/g,'&nbsp;').replace(/\r\n?|\n/g,'<div><br></div>')
+  if(new Blob([body,estimate]).size>HTML_MAX){
+    toast(ui('粘贴内容太长，请分篇保存',"Pasted text is too long. Split it into multiple notes."));return false
+  }
+  selectEditorRange(range)
+  const ok=document.execCommand(markup===null?'insertText':'insertHTML',false,markup??text)
+  if(ok){capture();remember()}
+  return ok
+}
+function formatSelectionMarkdown(){
+  if(!canInsertNoteText())return
+  const range=selection?.cloneRange()
+  if(!validSelection(range)){
+    toast(ui('请先选中 Markdown 原文',"Select the Markdown source text first."));return
+  }
+  const text=plainSelectionText(range)
+  if(text===null){
+    toast(ui('请选择未排版的纯文字',"Select unformatted plain text."));return
+  }
+  const markup=renderNoteMarkdown(text,true)
+  if(!markup){toast(ui('选中文字无法排版为 Markdown，请缩短选区后重试',"Unable to format the selected text as Markdown. Try a shorter selection."));return}
+  insertNoteText(text,markup,range)
 }
 function blockCaret(el,end=false,select=false){
   const range=document.createRange();range.selectNodeContents(el)
@@ -1437,13 +1554,15 @@ function download(filename,content,type) {
   setTimeout(()=>URL.revokeObjectURL(a.href),60000)
 }
 function backup(){
-  if(!lib.ready||unsaved||composing)return
+  if(!lib.ready||unsaved||composing||updateLocked||locking||pendingPicker||pendingImports||pendingAdds||pendingExports){
+    toast(ui('请先完成当前编辑或文件操作，再导出备份。','Finish the edit or file operation before exporting.'));return
+  }
   const data={format:'tipo/notes/2',books,parents:Object.fromEntries(tree.parent),notes:notes.filter(x=>!x.n.demo).map(({n})=>({...n,book:keyFor(n)}))}
   return exportBundle(data,ui('拾页本地版','Tipo Notes Local')+'-'+new Date().toISOString().slice(0,10))
 }
 let pendingImports=0, pendingExports=0
 async function restore(file) {
-  if(!file||pendingImports||locking||!lib.ready||unsaved)return
+  if(!file||pendingImports||locking||updateLocked||!lib.ready||unsaved||composing)return
   const bundle=/\.tiponotes$/i.test(file.name)
   if(!bundle&&file.size>256*CHUNK){toast(ui('导入文件过大',"Import file too large"));return}
   pendingImports++
@@ -1455,7 +1574,8 @@ async function restore(file) {
     else{
       const value=await file.text()
       if(!/\.json$/i.test(file.name)){
-        create({title:file.name.slice(0,300),html:esc(value).replace(/\n/g,'<br>')})
+        const markup=/\.md$|\.markdown$/i.test(file.name)?renderNoteMarkdown(value,true):null
+        create({title:file.name.slice(0,300),html:markup??esc(value).replace(/\n/g,'<br>')})
         await lib.flush()
         return
       }
@@ -2012,7 +2132,7 @@ function removeFile(index){
 let pendingAdds=0
 async function addFiles(list){
   const batch=Array.from(list||[]),target=current
-  if(!batch.length||!cur()||cur().trash||unsaved||locking)return
+  if(!batch.length||!cur()||cur().trash||unsaved||locking||updateLocked||composing)return
   if((cur().files?.length||0)+batch.length>500){toast(ui('每篇可添加 500 个附件',"Up to 500 attachments per note are allowed."));return}
   if(batch.some(f=>f.size>FILE_MAX)){toast(ui('有文件超过 256 MiB，本次未添加',"Some files exceed 256 MiB. No files were added."));return}
   pendingAdds++
@@ -2022,7 +2142,7 @@ async function addFiles(list){
       if(file.size>CHUNK||batch.length>1)toast(ui('正在保存原件 ',"Saving originals ")+(additions.length+1)+' / '+batch.length)
       additions.push(await lib.files.add(file))
     }
-    if(current!==target||!cur()||cur().trash||unsaved){toast(ui('当前笔记已切换，请重新添加附件',"Current note changed. Add the attachments again."));return}
+    if(current!==target||!cur()||cur().trash||unsaved||composing){toast(ui('笔记或编辑状态已变化，请重新添加附件',"The note or editing state changed. Add the attachments again."));return}
     const files=[...(cur().files||[]),...additions]
     if(files.length>500){toast(ui('每篇可添加 500 个附件',"Up to 500 attachments per note are allowed."));return}
     if(!change({files}))return
@@ -2128,7 +2248,7 @@ function trashNote(target){
 function purgeNote(target){
   const n=availableNote(target,true)
   if(!n)return
-  ask(ui('永久删除这篇笔记？',"Permanently delete this note?"),ui('<p>「','<p>“')+esc(nameOf(n))+ui('」将从所有设备移除，此操作无法撤销。</p>',"” will be removed from all devices. This cannot be undone.</p>"),ui('永久删除',"Delete permanently"),()=>{
+  ask(ui('永久删除这篇笔记？',"Permanently delete this note?"),ui('<p>「','<p>“')+esc(nameOf(n))+ui('」将从本机笔记库移除，此操作无法撤销。</p>',"” will be removed from the local library. This cannot be undone.</p>"),ui('永久删除',"Delete permanently"),()=>{
     if(availableNote(target,true)){lib.save(target,null);draw(target===current)}
   },true)
 }
@@ -2154,11 +2274,20 @@ function exportNote(target){
   if(n.files?.length)exportBundle({format:'tipo/notes/2',books,parents:Object.fromEntries(tree.parent),notes:[n]},filename(nameOf(n)).slice(0,75))
   else download(nameOf(n).replace(/[/:]/g,'-').slice(0,80)+'.html','<!doctype html><html lang="zh-CN"><meta charset="UTF-8"><title>'+esc(nameOf(n))+'</title><style>body{max-width:760px;margin:50px auto;font:17px/1.8 system-ui;padding:0 20px;white-space:pre-wrap}img{max-width:100%}blockquote{border-left:3px solid #75a08a;padding-left:15px}</style><h1>'+esc(nameOf(n))+'</h1>'+(n.link?'<p>'+esc(n.link)+'</p>':'')+clean(n.html,true)+'</html>','text/html')
 }
+function noteDetails(target){
+  const note=get(target)
+  if(note?.kind!=='note')return
+  const time=value=>value?shortTime(value,true):ui('示例笔记',"Example Note")
+  const characters=summary(note).text.replace(/[\s\uDC00-\uDFFF]/g,'').length
+  const rows=[[ui('创建时间',"Date created"),time(note.created)],[ui('最近编辑',"Last edited"),time(note.updated)],[ui('字数',"Character count"),characters]]
+  ask(ui('笔记详情',"Note details"),'<dl class="note-details">'+rows.map(([label,value])=>'<div><dt>'+esc(label)+'</dt><dd>'+esc(value)+'</dd></div>').join('')+'</dl>',ui('完成',"Done"),()=>{})
+  $('#form .buttons .secondary').hidden=true
+}
 function noteMenu(anchor,target,point){
   const n=get(target)
   if(n?.kind!=='note'||!availableNote(target,!!n.trash))return
   if(n.trash){
-    menu(anchor,[['undo',ui('恢复',"Restore"),()=>restoreNote(target)],null,['trash',ui('永久删除',"Delete permanently"),()=>purgeNote(target),'danger']],point)
+    menu(anchor,[['undo',ui('恢复',"Restore"),()=>restoreNote(target)],['clock',ui('笔记详情',"Note details"),()=>noteDetails(target)],null,['trash',ui('永久删除',"Delete permanently"),()=>purgeNote(target),'danger']],point)
     return
   }
   menu(anchor,[['folder',ui('移到文件夹',"Move to folder"),()=>moveNoteMenu(anchor,target,point)],
@@ -2166,7 +2295,8 @@ function noteMenu(anchor,target,point){
     ['star',n.star?ui('取消星标',"Unstar"):ui('添加星标',"Star"),()=>toggleNote(target,'star',!n.star)],null,
     ['tag',ui('编辑标签',"Edit tags"),()=>editNoteTags(target)],['copy',ui('创建副本',"Create copy"),()=>copyNote(target)],
     ['link',n.link?ui('编辑来源',"Edit source"):ui('添加来源',"Add source"),()=>editNoteSource(target)],
-    ['download',n.files?.length?ui('导出笔记与附件',"Export note and attachments"):ui('导出这篇笔记',"Export this note"),()=>exportNote(target)],null,
+    ['download',n.files?.length?ui('导出笔记与附件',"Export note and attachments"):ui('导出这篇笔记',"Export this note"),()=>exportNote(target)],
+    ['clock',ui('笔记详情',"Note details"),()=>noteDetails(target)],null,
     ['trash',ui('移到废纸篓',"Move to Trash"),()=>trashNote(target),'danger']],point)
 }
 function folderMenu(anchor,id,point){
@@ -2177,13 +2307,13 @@ function folderMenu(anchor,id,point){
     ['trash',ui('删除文件夹',"Delete folder"),manage(()=>deleteFolder(id)),'danger']],point)
 }
 function act(action,anchor) {
-  if(modal.open||textSizeDialog.open||photoDialog.open||locking||pendingImports)return
+  if(updateLocked||composing||modal.open||textSizeDialog.open||photoDialog.open||locking||pendingImports)return
   if(!lib.ready&&!['sync','settings','lock','browser'].includes(action))return
   const n=cur()
   const [cmd,id]=action.split(':')
   switch(cmd){
     case 'new': create();break
-    case 'createMenu':menu(anchor,[['note',ui('空白笔记',"Blank note"),()=>create(),'', '⌘ N'],['link',ui('收录网页',"Clip web page"),()=>clip(),'', '⇧ ⌘ L'],['upload',ui('导入文本或备份',"Import text or backup"),()=>$('#restore').click()]])
+    case 'createMenu':menu(anchor,[['note',ui('空白笔记',"Blank note"),()=>create(),'', '⌘ N'],['link',ui('收录网页',"Clip web page"),()=>clip(),'', clipShortcut],['upload',ui('导入文本或备份',"Import text or backup"),()=>chooseFile('restore')]])
       break
     case 'clip':clip();break
     case 'type':menu(anchor,[['note',ui('正文',"Body"),()=>format('formatBlock','<div>')],['bold',ui('标题',"Heading"),()=>format('formatBlock','<h2>')],['bold',ui('小标题',"Subheading"),()=>format('formatBlock','<h3>')],['quote',ui('引用',"Quote"),()=>format('formatBlock','<blockquote>')],['code',ui('代码块',"Code block"),()=>format('formatBlock','<pre>')]])
@@ -2192,26 +2322,32 @@ function act(action,anchor) {
     case 'view':toggleView();break
     case 'search':
       layout.classList.remove('collapsed','focus')
+      updateFocusAction()
       if(innerWidth<=930)layout.classList.add('drawer')
       $('#search').focus();$('#search').select();break
     case 'clear':navigate(filter);break
     case 'sidebar':
       if(innerWidth<=930){layout.classList.remove('focus');layout.classList.toggle('drawer')}
       else layout.classList.toggle('collapsed')
+      updateFocusAction()
       requestAnimationFrame(resizeTitle);break
-    case 'back':layout.classList.remove('detail','focus');break
-    case 'focus':layout.classList.toggle('focus');requestAnimationFrame(resizeTitle);break
+    case 'back':layout.classList.remove('detail','focus');updateFocusAction();break
+    case 'focus':
+      layout.classList.toggle('focus')
+      if(layout.classList.contains('focus'))layout.classList.remove('drawer')
+      updateFocusAction();requestAnimationFrame(resizeTitle);break
     case 'filters':filterMenu(anchor);break
     case 'settings':menu(anchor,[
       ['language',ui('语言 · Language','Language'),()=>languageMenu(anchor)],
       ['appearance',ui('外观主题 · ',"Appearance · ")+themes[themeChoice],()=>themeMenu(anchor)],
       ['textSize',ui('字体大小',"Font size"),openTextSizeDialog],null,
-      ['download',ui('导出全部笔记',"Export all notes"),backup],['upload',ui('导入文本或备份',"Import text or backup"),()=>$('#restore').click()],null,
+      ['download',ui('导出全部笔记',"Export all notes"),backup],['upload',ui('导入文本或备份',"Import text or backup"),()=>chooseFile('restore')],null,
       ['note',showExamples?ui('隐藏示例笔记',"Hide example notes"):ui('显示示例笔记',"Show example notes"),toggleExamples],null,
+      ['refresh',ui('检查更新…',"Check for updates…"),checkUpdate],
       ['lock',ui('修改本机密码…',"Change password…"),()=>changeLocalPassword()],
       ['lock',ui('锁定',"Lock"),()=>window.tipoLock()],
       ...(window.webkit?.messageHandlers?.tipoLogin?[['external',ui('在浏览器中打开',"Open in browser"),openBrowser]]:[]),
-      ['note',ui('关于拾页本地版',"About Tipo Notes Local"),()=>ask(ui('拾页本地版',"Tipo Notes Local"),ui('<p>笔记与附件存储在此电脑的加密库中。浏览器和 Mac 应用共享同一本机库。可以随时导出备份。</p><p>⌘ N　新建笔记<br>⌘ K　搜索笔记<br>⇧ ⌘ L　收录网页<br>⌘ S　立即保存</p>',"<p>Notes and attachments are stored in an encrypted library on this computer. The browser and the Mac app share the same local library. You can export a backup at any time.</p><p>⌘ N New Note<br>⌘ K Search notes<br>⇧ ⌘ L Clip web page<br>⌘ S Save now</p>"),ui('知道了',"OK"),()=>{})]
+      ['note',ui('关于拾页本地版',"About Tipo Notes Local"),()=>ask(ui('拾页本地版',"Tipo Notes Local"),ui('<p>笔记与附件存储在此电脑的加密库中。浏览器和 Mac 应用共享同一本机库。可以随时导出备份。</p><p>⌘ N　新建笔记<br>⌘ K　搜索笔记<br>'+clipShortcut+'　收录网页<br>⌘ S　立即保存</p>',"<p>Notes and attachments are stored in an encrypted library on this computer. The browser and the Mac app share the same local library. You can export a backup at any time.</p><p>⌘ N New Note<br>⌘ K Search notes<br>"+clipShortcut+" Clip web page<br>⌘ S Save now</p>"),ui('知道了',"OK"),()=>{})]
     ]);break
     case 'textSize':openTextSizeDialog();break
     case 'sync':
@@ -2224,11 +2360,15 @@ function act(action,anchor) {
       ]);break
     case 'lock':window.tipoLock();break
     case 'browser':openBrowser();break
-    case 'import':$('#restore').click();break
+    case 'import':chooseFile('restore');break
     case 'addBook':askBook();break
     case 'fold':
       if(folded.has(id))folded.delete(id);else folded.add(id)
       saveFold();drawNav();break
+    case 'toggleTags':
+      tagsOpen=!tagsOpen
+      localStorage.setItem('note-tags-open',tagsOpen?'yes':'no')
+      drawNav();break
     case 'manage':folderMenu(anchor,id);break
     case 'move':moveNoteMenu(anchor,current);break
     case 'tags':editNoteTags(current);break
@@ -2237,15 +2377,19 @@ function act(action,anchor) {
     case 'more':noteMenu(anchor,current);break
     case 'untrash':restoreNote(current);break
     case 'purge':purgeNote(current);break
-    case 'attachment':$('#attachment').click();break
+    case 'attachment':chooseFile('attachment');break
     case 'getFile':getFile(n?.files?.[+id]);break
     case 'removeFile':removeFile(+id);break
-    case 'photo':$('#photo').click();break
+    case 'photo':chooseFile('photo');break
     case 'task':format('insertHTML','<div><input type="checkbox">&#8203;</div>');break
     case 'quote':format('formatBlock',$('#style').dataset.style==='blockquote'?'<div>':'<blockquote>');break
     case 'textColor':colorMenu(anchor);break
     case 'highlight':colorMenu(anchor,true);break
     case 'formatMore':formatMoreMenu(anchor);break
+    case 'formatToolbar':
+      formatToolbarOpen=!formatToolbarOpen
+      localStorage.setItem('note-format-toolbar',formatToolbarOpen?'yes':'no')
+      updateFormatToolbar();scheduleSelectionToolbar();break
     case 'insertMenu':insertContentMenu(anchor);break
     case 'link':{
       const text=selection?.toString()||''
@@ -2260,11 +2404,12 @@ function act(action,anchor) {
   }
 }
 document.addEventListener('click',e=>{
-  if(locking||pendingImports||e.target.closest('#menu,dialog'))return
+  if(updateLocked||locking||pendingImports||e.target.closest('#menu,dialog'))return
   const b=e.target.closest('[data-do],[data-filter],[data-id],[data-note-menu]')
   if(b?.getAttribute('aria-haspopup')==='menu'&&b.getAttribute('aria-expanded')==='true'){closeMenu(true);return}
   closeMenu()
   if(!b)return
+  if(composing)return
   if(b.dataset.do==='view'){act('view',b);return}
   if(!lib.ready&&!['sync','settings'].includes(b.dataset.do))return
   if(unsaved&&b.dataset.do==='settings'){languageMenu(b);return}
@@ -2279,6 +2424,7 @@ function openContext(target,point){
   const folder=target.closest('#nav .bookrow.folder')?.querySelector('[data-filter]')
   const detail=target.closest('#paper')&&cur()&&!target.closest('#editor,#title,input,textarea,select,[contenteditable],a,button,#toolbar')&&window.getSelection().isCollapsed
   if(!row&&!folder&&!detail)return false
+  if(composing)return true
   if(unsaved){toast(ui('笔记过大，请先减少内容',"Note too large. Reduce its content first."));return true}
   if(row)noteMenu(row,row.dataset.id,point)
   else if(folder)folderMenu(folder,folder.dataset.filter,point)
@@ -2300,7 +2446,7 @@ function endSelectionGesture(){
 document.addEventListener('pointerup',endSelectionGesture)
 document.addEventListener('pointercancel',endSelectionGesture)
 document.addEventListener('contextmenu',e=>{
-  if(modal.open||textSizeDialog.open||photoDialog.open||e.target.closest('#menu'))return
+  if(updateLocked||locking||pendingImports||modal.open||textSizeDialog.open||photoDialog.open||e.target.closest('#menu'))return
   closeMenu()
   if(e.pointerType==='touch'||e.sourceCapabilities?.firesTouchEvents||Date.now()-lastTouch<1500)return
   if(openContext(e.target,{x:e.clientX,y:e.clientY}))e.preventDefault()
@@ -2308,25 +2454,41 @@ document.addEventListener('contextmenu',e=>{
 document.addEventListener('scroll',e=>{if(!e.target.closest?.('#menu')){closeMenu(true);dismissSelectionToolbar()}},true)
 document.addEventListener('selectionchange',remember)
 document.addEventListener('focusin',e=>{
+  if(e.target.closest('#toolbar,#actions [data-do=formatToolbar],#actions [data-do=insertMenu]')){
+    const active=window.getSelection()
+    if(active.rangeCount&&editor.contains(active.getRangeAt(0).commonAncestorContainer))selection=active.getRangeAt(0).cloneRange()
+  }
   if(!e.target.closest('#editor,#selectionToolbar,#menu'))dismissSelectionToolbar()
 })
 $('#toolbar').onmousedown=e=>e.preventDefault()
+$('#actions').onmousedown=e=>{
+  if(e.target.closest('[data-do=formatToolbar],[data-do=insertMenu],[data-do=focus]')&&document.activeElement===editor)e.preventDefault()
+}
 selectionToolbar.onmousedown=e=>e.preventDefault()
 $('#listPane header [data-do="view"]').onmousedown=e=>e.preventDefault()
 $('#search').oninput=e=>{
-  if(!lib.ready||unsaved||composing)return
+  if(!lib.ready||updateLocked||unsaved||composing){if(!composing)e.target.value=query;return}
   flushEdits();query=e.target.value.toLowerCase().trim()
   if(query&&filter!=='trash')filter='all'
   current='';draw(true);$('#list').scrollTop=0
 }
-$('#search').onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing){layout.classList.remove('drawer','detail');e.target.blur()}}
-titleField.oninput=()=>{resizeTitle();if(!composing)capture()}
-titleField.oncompositionstart=()=>composing=true
-titleField.oncompositionend=()=>{composing=false;capture();applyPendingLanguage()}
-titleField.onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing){e.preventDefault();editor.focus()}}
-editor.oninput=()=>{pendingInk=null;if(!composing)capture()}
-editor.oncompositionstart=()=>composing=true
-editor.oncompositionend=()=>{composing=false;capture();applyPendingLanguage()}
+$('#search').onkeydown=e=>{
+  if(e.key==='Enter'&&!e.isComposing){
+    if(composing||unsaved){e.preventDefault();return}
+    layout.classList.remove('drawer','detail');e.target.blur()
+  }
+}
+for(const field of [titleField,editor]){
+  field.addEventListener('compositionstart',()=>{composing=true})
+  field.addEventListener('compositionend',()=>{
+    composing=false
+    capture()
+    applyPendingLanguage()
+  })
+}
+titleField.addEventListener('input',e=>{resizeTitle();if(!e.isComposing)capture()})
+titleField.onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing&&!composing){e.preventDefault();editor.focus()}}
+editor.addEventListener('input',e=>{pendingInk=null;if(!e.isComposing)capture()})
 editor.onchange=e=>{
   if(e.target.type==='checkbox'){e.target.toggleAttribute('checked',e.target.checked);capture()}
 }
@@ -2340,7 +2502,12 @@ editor.onclick=e=>{
   const cell=e.target.closest('td,th')
   if(cell)rememberBlockClick(cell)
 }
+let literalPaste=false
+editor.addEventListener('keyup',()=>{literalPaste=false})
+editor.addEventListener('blur',()=>{literalPaste=false})
 editor.onkeydown=e=>{
+  literalPaste=(e.metaKey||e.ctrlKey)&&e.shiftKey&&!e.altKey&&e.key.toLowerCase()==='v'
+  if(composing||e.isComposing||e.keyCode===229)return
   if(handleBlockKey(e))return
   if(!e.isComposing&&(e.metaKey||e.ctrlKey)&&!e.shiftKey&&!e.altKey&&e.key.toLowerCase()==='u'){
     e.preventDefault();remember();format('underline');return
@@ -2357,24 +2524,92 @@ editor.onkeydown=e=>{
     }
   }
 }
+function dropEditorRange(e){
+  let range=document.caretRangeFromPoint?.(e.clientX,e.clientY)
+  if(!range){
+    const position=document.caretPositionFromPoint?.(e.clientX,e.clientY)
+    if(position){range=document.createRange();range.setStart(position.offsetNode,position.offset);range.collapse(true)}
+  }
+  if(range&&editor.contains(range.commonAncestorContainer)&&!elementAt(range.startContainer)?.closest('[contenteditable="false"]'))return range
+  return activeEditorRange()
+}
+function insertTransferredText(data,range,literal=false){
+  if(!canInsertNoteText()||!range)return
+  const markdown=data.getData('text/markdown'),plain=data.getData('text/plain')
+  const text=literal?plain||markdown:markdown||plain
+  if(!text)return
+  const markup=literal||insideCode(range)?null:renderNoteMarkdown(text,!!markdown)
+  insertNoteText(text,markup,range)
+}
+async function addTransferredFiles(list,range,literal=false){
+  const files=Array.from(list),file=files[0]
+  if(literal||files.length!==1||!range||file.size>512*1024||!(/\.(md|markdown)$/i.test(file.name))){
+    return addFiles(files)
+  }
+  if(!canInsertNoteText())return
+  selectEditorRange(range)
+  const target=current,body=cur().html,title=titleField.value,live=clean(editor.innerHTML)
+  const {startContainer,startOffset,endContainer,endOffset}=range
+  pendingAdds++
+  try{
+    let text=null
+    try{text=new TextDecoder('utf-8',{fatal:true}).decode(await file.arrayBuffer())}catch{}
+    const active=activeEditorRange()
+    if(!canInsertNoteText()||current!==target||cur().html!==body||titleField.value!==title||clean(editor.innerHTML)!==live||
+        document.activeElement!==editor||!active||active.startContainer!==startContainer||active.startOffset!==startOffset||
+        active.endContainer!==endContainer||active.endOffset!==endOffset){
+      toast(ui('笔记或选区已变化，请重新加入 Markdown 文件',"The note or selection changed. Add the Markdown file again."));return
+    }
+    if(text&&!text.includes('\0')){
+      const code=insideCode(active),markup=code?null:renderNoteMarkdown(text,true)
+      if((code||markup)&&insertNoteText(text,markup,active))return
+      if(clean(editor.innerHTML)!==live)return
+    }
+    await addFiles(files)
+  }finally{pendingAdds--}
+}
 editor.onpaste=e=>{
   e.preventDefault()
-  if(e.clipboardData.files.length){addFiles(e.clipboardData.files);return}
-  const text=e.clipboardData.getData('text/plain')
-  if(text&&new Blob([cur().html,text]).size>HTML_MAX){toast(ui('粘贴内容太长，请分篇保存',"Pasted text is too long. Split it into multiple notes."));return}
-  if(text)document.execCommand('insertText',false,text)
+  const literal=literalPaste;literalPaste=false
+  if(!canInsertNoteText()||!e.clipboardData)return
+  const range=activeEditorRange()
+  if(e.clipboardData.files.length){addTransferredFiles(e.clipboardData.files,range,literal);return}
+  insertTransferredText(e.clipboardData,range,literal)
 }
 editor.ondrop=e=>{
   e.preventDefault()
-  if(cur().trash)return
-  if(e.dataTransfer.files.length)addFiles(e.dataTransfer.files)
-  else{const s=e.dataTransfer.getData('text/plain');if(s)format('insertText',s)}
+  if(!canInsertNoteText()||!e.dataTransfer)return
+  const range=dropEditorRange(e)
+  if(e.dataTransfer.files.length)addTransferredFiles(e.dataTransfer.files,range)
+  else insertTransferredText(e.dataTransfer,range)
 }
 editor.ondragover=e=>e.preventDefault()
-$('#photo').onchange=$('#attachment').onchange=e=>{addFiles(e.target.files);e.target.value=''}
-$('#restore').onchange=e=>{restore(e.target.files[0]);e.target.value=''}
+let pendingPicker=null
+function chooseFile(id){
+  if(updateLocked||locking)return
+  const input=$('#'+id)
+  pendingPicker=input
+  if(!('oncancel' in input))window.addEventListener('focus',()=>setTimeout(()=>{
+    if(pendingPicker===input)pendingPicker=null
+  },250),{once:true})
+  try{input.click()}catch{pendingPicker=null}
+}
+for(const input of [$('#photo'),$('#attachment'),$('#restore')]){
+  input.addEventListener('cancel',()=>{if(pendingPicker===input)pendingPicker=null})
+  input.addEventListener('change',e=>{
+    if(pendingPicker===input)pendingPicker=null
+    if(input.id==='restore')restore(e.target.files[0])
+    else addFiles(e.target.files)
+    e.target.value=''
+  })
+}
 document.addEventListener('keydown',e=>{
-  if(document.body.classList.contains('locked')||!lib.ready||locking||pendingImports||e.isComposing||modal.open||textSizeDialog.open||photoDialog.open)return
+  if(updateLocked){e.preventDefault();return}
+  if(document.body.classList.contains('locked')||!lib.ready||locking||pendingImports||e.isComposing||e.keyCode===229||modal.open||textSizeDialog.open||photoDialog.open)return
+  if(composing){
+    if((e.metaKey||e.ctrlKey)&&['n','k','s','l'].includes(e.key.toLowerCase()))e.preventDefault()
+    return
+  }
   if(!$('#menu').hidden){
     if(e.key==='Escape'){
       e.preventDefault()
@@ -2396,18 +2631,26 @@ document.addEventListener('keydown',e=>{
   }
   if(e.key==='Escape'){
     if(!selectionToolbar.hidden){e.preventDefault();restoreEditorSelection();dismissSelectionToolbar();return}
+    if(unsaved){e.preventDefault();return}
     layout.classList.remove('drawer','focus')
+    updateFocusAction()
     if($('#search')===document.activeElement)navigate(filter)
     return
   }
   if(!e.metaKey&&!e.ctrlKey)return
   const k=e.key.toLowerCase()
   if(k==='s'){e.preventDefault();lib.sync();return}
-  const cmd=k==='n'?'new':k==='k'?'search':k==='l'&&e.shiftKey?'clip':''
-  if(cmd&&!unsaved){e.preventDefault();act(cmd)}
+  const cmd=k==='n'?'new':k==='k'?'search':(isMacApp?e.code==='KeyL'&&e.altKey&&!e.shiftKey:k==='l'&&e.shiftKey)?'clip':''
+  if(cmd){e.preventDefault();if(!unsaved)act(cmd)}
 })
 window.addEventListener('resize',()=>{resizeTitle();closeMenu(true);dismissSelectionToolbar()})
 function openBrowser(){window.webkit?.messageHandlers?.tipoLogin?.postMessage('browser')}
+function checkUpdate(){
+  if(updateLocked)return
+  const bridge=window.webkit?.messageHandlers?.tipoLogin
+  if(bridge)bridge.postMessage('checkUpdate')
+  else window.open('https://github.com/tipo0407/tipo-notes-local/releases/latest','_blank','noopener,noreferrer')
+}
 function showLocalStatus(){
   const info=lib.last?ui('最近保存检查 ',"Last save check ")+shortTime(lib.last,true):ui('正在连接本机笔记库',"Connecting to the local library")
   ask(ui('本机状态',"Local status"),'<p>'+esc(localStatus(lib.status))+'<br>'+esc(info)+ui('<br>有 ',"<br>There are ")+lib.drafts.size+ui(' 项修改等待保存。</p>'," changes waiting to be saved.</p>"),ui('立即保存',"Save now"),()=>lib.sync())
@@ -2425,7 +2668,7 @@ window.addEventListener('beforeunload',e=>{
 window.addEventListener('blur',flushEdits)
 editor.addEventListener('focusout',flushEdits)
 titleField.addEventListener('focusout',flushEdits)
-let locking=false
+let locking=false,updateLocked=false
 window.tipoCanQuit=async()=>{
   if(hasPendingInput()){
     toast(ui('请先完成当前编辑、导入或附件操作。',"Finish the current edit, import or attachment operation first."))
@@ -2438,8 +2681,33 @@ window.tipoCanQuit=async()=>{
   }
   return true
 }
+function updateIdle(){
+  return Boolean(window.webkit?.messageHandlers?.tipoLogin&&lib.ready&&tree&&
+    !document.body.classList.contains('locked')&&!locking&&!hasPendingInput()&&!pendingPicker&&
+    !document.querySelector('dialog[open]')&&$('#menu').hidden&&!markSession&&!selectingText&&
+    !lib.files.fetching.size&&!activePreviews)
+}
+function updateSaved(){
+  return lib.online&&lib.status==='已保存'&&!!lib.last&&!lib.drafts.size&&!lib.sending.size&&!lib.inFlight
+}
+window.tipoCanInstallUpdate=async()=>{
+  try{return updateIdle()&&await window.tipoCanQuit()&&updateIdle()&&updateSaved()}
+  catch{return false}
+}
+window.tipoSetUpdateLock=value=>{
+  if(value===false){
+    if(updateLocked){updateLocked=false;document.body.inert=false}
+    return true
+  }
+  if(value!==true||!updateIdle()||!updateSaved())return false
+  if(updateLocked)return true
+  updateLocked=true
+  dismissSelectionToolbar()
+  document.body.inert=true
+  return true
+}
 window.tipoLock=async()=>{
-  if(locking||pendingImports)return false
+  if(updateLocked||locking||pendingImports)return false
   locking=true
   layout.inert=true
   try{
@@ -2454,10 +2722,12 @@ window.tipoLock=async()=>{
   }
 }
 window.tipoCommand=(cmd,arg)=>{
+  if(updateLocked)return
   if(cmd==='language'){setLanguage(arg);return}
   if(cmd==='lock'){return window.tipoLock()}
   if(cmd==='refresh'||cmd==='sync'){return lib.sync()}
-  if(modal.open||textSizeDialog.open||photoDialog.open||locking||pendingImports)return
+  if(composing||modal.open||textSizeDialog.open||photoDialog.open||locking||pendingImports)return
+  if(cmd==='checkUpdate'){closeMenu();checkUpdate();return}
   if(cmd==='theme'){themeMenu();return}
   if(cmd==='textSize'){openTextSizeDialog();return}
   if(!lib.ready||unsaved)return

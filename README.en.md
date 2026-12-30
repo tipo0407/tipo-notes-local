@@ -1,12 +1,12 @@
-# Tipo Notes Local 1.0.0
+# Tipo Notes Local 1.4.2
 
 [简体中文](README.md) · [Get the latest release](https://github.com/tipo0407/tipo-notes-local/releases/latest)
 
 ![An outdoor journal in the warm paper theme](docs/editor-en.png)
 
-**Your notes stay on your computer.** Open the same encrypted library in the Mac app and your browser. No registration, internet connection or hosted service required.
+**Your notes stay on your computer.** Open the same encrypted library in the Mac app and your browser. A minimal interface includes Markdown formatting, search, tags and image annotation. No registration or hosted service required.
 
-Organize notes with folders and tags. Switch between compact titles and rich previews, search text, highlight a selection, annotate inline images and adjust each pane’s font size.
+Organize notes with folders and tags. Switch between compact titles and rich previews, search text, highlight a selection, annotate inline images and adjust each pane’s font size. Import Markdown files or format selected Markdown source as note content.
 
 ## Downloads
 
@@ -17,15 +17,23 @@ Organize notes with folders and tags. Switch between compact titles and rich pre
 
 The macOS app has a temporary local signature and is not notarized by Apple. If macOS does not allow it to open, keep system security protections enabled and consider building from source. The Windows and Linux releases are local web programs. They are compiled for those platforms but have not been run on the respective operating systems.
 
+To check a published release, download all five assets into the same directory and check out the corresponding source tag. Run the following command with Node.js 20 or later to verify all checksums and the Ed25519 signature on the Mac update manifest.
+
+```sh
+node tools/verify-release.mjs /path/to/downloads
+```
+
 ## Get started
 
 ### Mac app
 
-Unzip and launch Tipo Notes Local. On first launch, create a local password in the app (at least 10 characters). Your library is then stored on this device. Choose **Notes → Open in Local Browser…** (⌘O) and unlock with the same password. Lost passwords cannot be recovered. Keep the app running while using the browser. Quitting the app stops the local service used by the browser.
+Unzip Tipo Notes Local, move it into a writable Applications folder and launch it. On first launch, create a local password in the app (at least 10 characters). Your library is then stored on this device. Choose **Notes → Open in Local Browser…** (⌘O) and unlock with the same password. Lost passwords cannot be recovered. Keep the app running while using the browser. Quitting the app stops the local service used by the browser.
+
+For your first upgrade from 1.0.0, download the latest release above, quit the old app and replace it with the new one. The library stays in its existing location. Back it up before upgrading. Later, choose **Check for Updates…** in the app menu. Automatic checks are off by default. When enabled, the app contacts GitHub at launch. A manual check also contacts GitHub. Before installing, the app asks for confirmation, verifies the download, backs up the current app, then installs and restarts. Save edits, finish file operations, unlock the library and lock other browser sessions before updating.
 
 ### Windows / Linux browser version
 
-After extracting the archive, open `tipo-notes-local.exe` from `Tipo-Notes-Local-Windows-x64.zip`, or run `./tipo-notes-local` from the Linux archive. Keep the terminal open while the service runs. Add `--no-open` to print the launch URL without opening a browser automatically:
+Windows and Linux use separate browser releases and do not have in-app updates. Download the matching archive above or from the [GitHub releases page](https://github.com/tipo0407/tipo-notes-local/releases/latest). After extracting the archive, open `tipo-notes-local.exe` from `Tipo-Notes-Local-Windows-x64.zip`, or run `./tipo-notes-local` from the Linux archive. Keep the terminal open while the service runs. Add `--no-open` to print the launch URL without opening a browser automatically:
 
 ```sh
 ./tipo-notes-local --no-open
@@ -65,7 +73,7 @@ Select a phrase to change its text color or highlight it from the floating toolb
 
 ## Build from source
 
-Requires Go 1.26.0 or later.
+Requires Go 1.26.0 or later. Build release packages on macOS with the Xcode command-line tools installed. The script builds a universal macOS app (Intel and Apple Silicon), Windows x64 and Linux x64 packages, then creates SHA-256 checksums.
 
 ```sh
 go test ./...
