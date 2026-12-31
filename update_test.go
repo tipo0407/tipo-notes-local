@@ -46,12 +46,20 @@ func TestPendingUpdateHandshake(t *testing.T) {
 
 func TestOfflineEditorAssets(t *testing.T) {
 	s := testLocalServer(t, t.TempDir())
-	for _, path := range []string{"/markdown-it.min.js", "/markdown.js", "/notes.js", "/login.js"} {
+	for _, path := range []string{
+		"/markdown-it.min.js", "/markdown.js", "/notes.js", "/login.js", "/sync.js", "/files.js",
+		"/imports.js", "/reader.js", "/sunset.js", "/print.js", "/pdf-engine.js", "/pdf-viewer.js",
+		"/notes.css", "/login.css", "/imports.css", "/reader.css", "/pdf-viewer.css",
+	} {
 		req := httptest.NewRequest(http.MethodGet, path, nil)
 		req.Host = testServerHost
 		w := httptest.NewRecorder()
 		s.ServeHTTP(w, req)
-		if w.Code != http.StatusOK || w.Body.Len() == 0 || !strings.HasPrefix(w.Header().Get("Content-Type"), "text/javascript") {
+		contentType := "text/javascript"
+		if strings.HasSuffix(path, ".css") {
+			contentType = "text/css"
+		}
+		if w.Code != http.StatusOK || w.Body.Len() == 0 || !strings.HasPrefix(w.Header().Get("Content-Type"), contentType) {
 			t.Fatalf("missing editor asset %s", path)
 		}
 		if !strings.Contains(w.Header().Get("Content-Security-Policy"), "connect-src 'self'") {

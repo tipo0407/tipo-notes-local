@@ -20,7 +20,7 @@
       <button class="icon" data-do="sort" data-i="sort" aria-label="笔记排序" data-ui-aria-label="Sort notes"></button>
       <button class="icon" data-do="view" aria-label="切换到摘要视图" data-ui-aria-label="Switch to summary view"></button>
       <button class="icon compact" data-do="search" data-i="search" aria-label="搜索笔记" data-ui-aria-label="Search notes"></button>
-      <button class="icon compact" data-do="new" data-i="edit" aria-label="新建笔记" data-ui-aria-label="New Note"></button>
+      <button class="icon compact" data-do="new" data-i="edit" aria-label="新建笔记" data-ui-aria-label="New Note"></button><button class="icon compact" data-do="createMenu" data-i="down" aria-label="更多新建方式" data-ui-aria-label="More creation options" aria-haspopup="menu" aria-expanded="false"></button>
     </header><div id="list"></div>
   </section>
   <section id="paper">
@@ -111,7 +111,7 @@
 </dialog>
 <input type="file" id="attachment" multiple hidden>
 <input type="file" id="photo" multiple hidden accept="image/jpeg,image/webp,image/png,image/heic,image/gif">
-<input type="file" id="restore" hidden accept=".txt,.md,.markdown,.json,.tiponotes">
+<input type="file" id="restore" hidden multiple accept=".txt,.md,.markdown,.pdf,.json,.tiponotes">
 <div id="toast" role="status" hidden></div>
 <script nonce="NONCE_VALUE">/*SCRIPT*/</script>
 </body></html>

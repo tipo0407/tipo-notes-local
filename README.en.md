@@ -1,4 +1,4 @@
-# Tipo Notes Local 1.4.2
+# Tipo Notes Local 1.5.0
 
 [简体中文](README.md) · [Get the latest release](https://github.com/tipo0407/tipo-notes-local/releases/latest)
 
@@ -7,6 +7,18 @@
 **Your notes stay on your computer.** Open the same encrypted library in the Mac app and your browser. A minimal interface includes Markdown formatting, search, tags and image annotation. No registration or hosted service required.
 
 Organize notes with folders and tags. Switch between compact titles and rich previews, search text, highlight a selection, annotate inline images and adjust each pane’s font size. Import Markdown files or format selected Markdown source as note content.
+
+## Import and read documents
+
+Choose “Import documents, PDFs or backup…” from Settings or a folder menu to select multiple Markdown, text and PDF files. You can also drag files onto the note list or a folder in the sidebar. Dropping onto a folder saves them there. A document and PDF with the same filename stem are paired into one note, with the PDF kept as a separate original. Repeated filenames remain separate and do not overwrite one another. Choose “Paste document…” to create a note from a full pasted document.
+
+Notes with PDFs have Original, Read and Edit modes. Original displays the PDF, Read lays out the note body, and Edit lets you change that body. Choose a reading template for one note, or set a default in a folder menu. Notes without their own template inherit the setting from their parent folder. The original file is stored separately, so editing note text does not change the PDF. PDF import keeps the original and does not recognize or extract scanned text.
+
+A document body can be up to 16 MiB. A PDF or other attachment can be up to 256 MiB, with up to 500 attachments per note. The Mac app and browser share the same encrypted library on this computer and work offline. In Read mode, export a styled PDF. The Mac app opens the system save panel. In a browser, use the print dialog and choose Save as PDF.
+
+![Fictional reading view and styled PDF example](docs/reading.png)
+
+![Fictional phone-sized reading example](docs/phone.png)
 
 ## Downloads
 

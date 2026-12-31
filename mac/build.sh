@@ -34,7 +34,7 @@ iconutil -c icns "$icons" -o "$app/Contents/Resources/TipoNotes.icns"
 
 for arch in arm64 x86_64; do
   swiftc -parse-as-library -swift-version 5 -O -target "$arch-apple-macos13.0" \
-    -module-cache-path "$cache" Main.swift LocalUpdate.swift UpdateInstaller.swift -o "$temp/$arch"
+    -module-cache-path "$cache" Main.swift DocumentPDF.swift LocalUpdate.swift UpdateInstaller.swift -o "$temp/$arch"
 done
 lipo -create "$temp/arm64" "$temp/x86_64" -output "$app/Contents/MacOS/TipoNotesLocal"
 lipo "$app/Contents/MacOS/TipoNotesLocal" -verify_arch arm64 x86_64

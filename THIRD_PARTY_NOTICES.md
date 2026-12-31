@@ -1,5 +1,13 @@
 # Third-party notices
 
+## Offline PDF reader
+
+The embedded web/pdf-engine.js includes PDF.js 6.5.438 and its CMaps,
+standard fonts and image decoders, core-js 3.51.0, and fflate 0.8.2.
+The full license texts and copyright notices are embedded at the beginning
+of that file and are included in each platform package. Rebuild instructions
+are in web/pdf-vendor.README.txt.
+
 ## Go runtime and standard library
 
 Copyright 2009 The Go Authors.

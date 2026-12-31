@@ -1,0 +1,5 @@
+#listPane.import-drop-target{outline:2px dashed var(--focus);outline-offset:-5px}
+#nav .bookrow.import-drop-target{outline:2px dashed var(--focus);outline-offset:-2px;background:var(--hover);border-radius:7px}
+#form .import-draft{min-height:150px;max-height:45vh;resize:vertical}
+.file-card .file-download:hover{color:var(--ink)}
+#layout.collapsed #listPane [data-do="createMenu"]{display:flex}

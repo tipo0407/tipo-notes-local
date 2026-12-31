@@ -98,6 +98,7 @@
     form.reset()
     message = null
     status.hidden = true
+    if (loaded) window.noteReader?.reset()
     document.body.classList.add('locked')
     gate.hidden = false
     render()
@@ -112,6 +113,7 @@
     if (dialog.open) dialog.close()
     gate.hidden = true
     document.body.classList.remove('locked')
+    if (loaded) window.noteReader?.sync(cur())
   }
 
   function announceError(code, operation) {
@@ -167,7 +169,8 @@
   async function openNotes() {
     if(loaded){hide();return}
     if(!loadingScripts) loadingScripts=(async()=>{
-      for(const path of ['/files.js','/sync.js','/markdown-it.min.js','/markdown.js','/notes.js'])await loadScript(path)
+      for(const path of ['/files.js','/sync.js','/markdown-it.min.js','/markdown.js','/imports.js','/sunset.js','/print.js',
+        '/pdf-engine.js','/pdf-viewer.js','/reader.js','/notes.js'])await loadScript(path)
       notesCommand=window.tipoCommand
       notesQuit=window.tipoCanQuit
       notesLock=window.tipoLock
@@ -214,6 +217,7 @@
       const response=await post('/api/lock',{},token)
       if(!response.ok&&response.status!==401)return false
       token=null
+      window.noteReader?.reset()
       document.body.classList.add('locked')
       location.reload()
       return true

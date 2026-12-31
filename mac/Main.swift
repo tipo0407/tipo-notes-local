@@ -383,6 +383,7 @@ private final class LocalNotesApp: NSObject, NSApplicationDelegate, WKNavigation
         let source = """
         if (location.origin + '/' === '\(address.root.absoluteString)') {
             try {
+                window.tipoNativePDF = true;
                 const store = localStorage;
                 const preferences = \(values);
                 const keys = new Set(\(keys));
@@ -946,6 +947,10 @@ private final class LocalNotesApp: NSObject, NSApplicationDelegate, WKNavigation
               message.frameInfo.isMainFrame, isLocalPage,
               address?.contains(message.frameInfo.securityOrigin) == true,
               let action = message.body as? String else { return }
+        if action.hasPrefix("exportPDF:") {
+            DocumentPDF.present(action, view: view, window: window, enabled: !applyingUpdate && incomingUpdate == nil)
+            return
+        }
         switch action {
         case "language:zh-CN", "language:en":
             changeLanguage(String(action.dropFirst(9)))

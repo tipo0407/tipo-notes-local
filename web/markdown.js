@@ -8,13 +8,13 @@ window.renderNoteMarkdown = (() => {
   const inlineFormat = new Set(['strong_open','em_open','s_open','code_inline','link_open','image'])
   let parser
 
-  function withinLimit(text) {
-    if (text.length > limit) return false
+  function withinLimit(text, byteLimit) {
+    if (text.length > byteLimit) return false
     let bytes = 0
     for (const char of text) {
       const point = char.codePointAt(0)
       bytes += point < 128 ? 1 : point < 2048 ? 2 : point < 65536 ? 3 : 4
-      if (bytes > limit) return false
+      if (bytes > byteLimit) return false
     }
     return true
   }
@@ -141,8 +141,8 @@ window.renderNoteMarkdown = (() => {
     }
   }
 
-  return function renderNoteMarkdown(text, force = false) {
-    if (typeof text !== 'string' || !text.trim() || !withinLimit(text) || typeof window.markdownit !== 'function') return null
+  return function renderNoteMarkdown(text, force = false, byteLimit = limit) {
+    if (typeof text !== 'string' || !text.trim() || !withinLimit(text,byteLimit) || typeof window.markdownit !== 'function') return null
     try {
       const md = parser || (parser = createParser())
       const lines = text.replace(/\r\n?/g,'\n').split('\n')

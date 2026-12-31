@@ -15,7 +15,7 @@ import (
 	"time"
 )
 
-const version = "1.4.2"
+const version = "1.5.0"
 
 //go:embed web/*.js web/*.css web/*.html
 var assets embed.FS
@@ -30,7 +30,7 @@ func publicAsset(name string) string {
 func entryPage() string {
 	return strings.NewReplacer(
 		"VERSION_VALUE", version,
-		"<style>/*STYLE*/</style>", `<link rel="stylesheet" href="/notes.css"><link rel="stylesheet" href="/login.css">`,
+		"<style>/*STYLE*/</style>", `<link rel="stylesheet" href="/notes.css"><link rel="stylesheet" href="/imports.css"><link rel="stylesheet" href="/reader.css"><link rel="stylesheet" href="/pdf-viewer.css"><link rel="stylesheet" href="/login.css">`,
 		"<body>", `<body class="locked">`+publicAsset("login.html"),
 		`<script nonce="NONCE_VALUE">/*SCRIPT*/</script>`, `<script src="/login.js"></script>`,
 	).Replace(publicAsset("index.html"))
@@ -81,7 +81,7 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	h.Set("Cross-Origin-Resource-Policy", "same-origin")
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("X-Frame-Options", "DENY")
-	h.Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'")
+	h.Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; worker-src blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'")
 	if r.Host != s.host || r.URL.IsAbs() || r.URL.RawQuery != "" {
 		w.WriteHeader(403)
 		return
@@ -99,7 +99,9 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			ready := s.header != nil
 			s.mu.Unlock()
 			sendResult(w, 200, map[string]any{"ready": ready, "instance": s.instance, "version": version, "sessions": sessions})
-		case "/login.css", "/login.js", "/notes.css", "/files.js", "/sync.js", "/markdown-it.min.js", "/markdown.js", "/notes.js":
+		case "/login.css", "/login.js", "/notes.css", "/reader.css", "/imports.css", "/pdf-viewer.css",
+			"/imports.js", "/sunset.js", "/print.js", "/pdf-engine.js", "/pdf-viewer.js", "/reader.js",
+			"/files.js", "/sync.js", "/markdown-it.min.js", "/markdown.js", "/notes.js":
 			if strings.HasSuffix(path, ".css") {
 				h.Set("Content-Type", "text/css; charset=utf-8")
 			} else {

@@ -1,0 +1,57 @@
+Offline PDF reader vendor bundle
+
+The generated pdf-engine.js contains Mozilla PDF.js 6.5.438 (Apache-2.0),
+fflate 0.8.2 (MIT), the upstream legacy build’s core-js 3.51.0 (MIT), PDF.js's packed CMaps and standard fonts, and PDF.js's
+JavaScript image decoders for JPX and JBIG2. Applicable upstream notices are
+included in the generated JavaScript because it ships in both application
+packages and browsers. Source packages are the official npm releases:
+https://www.npmjs.com/package/pdfjs-dist/v/6.5.438
+https://www.npmjs.com/package/fflate/v/0.8.2
+https://www.npmjs.com/package/core-js/v/3.51.0
+https://www.npmjs.com/package/@esbuild/darwin-arm64/v/0.25.12
+
+The browser only receives verified attachment bytes through the existing
+attachment vault. No URL is provided to PDF.js. A dedicated Blob module worker
+per viewer parses PDF data, with a static local resource factory for fonts and
+CMaps. The image decoder imports have been replaced with static imports so
+there are no runtime image-decoder downloads. PDF scripting, XFA, interactive
+annotation widgets, and WebAssembly execution are disabled. The application
+must allow worker-src blob: in its CSP; no unsafe-eval or other source additions
+are needed. Password-protected, unsupported, or damaged PDFs can be downloaded
+as originals. ICC-based color transforms that require WASM are unavailable;
+the engine uses its normal non-WASM color space behavior. Very large individual
+images and rendered page surfaces are bounded to protect memory on phones.
+
+Rebuild (Apple Silicon macOS, Node.js and npm; use a fresh temporary directory)
+
+  npm pack --ignore-scripts pdfjs-dist@6.5.438
+  npm pack --ignore-scripts fflate@0.8.2
+  npm pack --ignore-scripts core-js@3.51.0
+  npm pack --ignore-scripts @esbuild/darwin-arm64@0.25.12
+
+Verify each archive's SHA-512 base64 against the npm registry integrity before
+extracting it, for example:
+  openssl dgst -sha512 -binary pdfjs-dist-6.5.438.tgz | openssl base64 -A
+
+Expected values (after sha512-):
+  pdfjs-dist-6.5.438.tgz:
+  vg8Pw1x+AFKy4AMDvhuWl5cOYV8d698UoEANoFFhc79hqXDnZQqnOXoxw3HG907WHOg1JYOvLhP756boddFxpA==
+  fflate-0.8.2.tgz:
+  cPJU47OaAoCbg0pBvzsgpTPhmhqI5eJjh/JIu8tPj5q+T7iLvW/JAYUqmE7KOB4R1ZyEhzBaIQpQpardBF5z8A==
+  core-js-3.51.0.tgz:
+  7bDKx/5jm5MxzsXxc93g6Z2+4ZsuT/MddrfRmTDJNAkWsYWHU8EVNEsBiIEWnMAMCHMmRfUEjkuo3jeNBOIHRw==
+  esbuild-darwin-arm64-0.25.12.tgz:
+  N3zl+lxHCifgIlcMUP5016ESkeQjLj/959RxxNYIthIg+CQHInujFuXeWbWMgnTo4cp5XVHqFPmpyu9J65C1Yg==
+
+  tar -xzf pdfjs-dist-6.5.438.tgz
+  mkdir fflate esbuild core-js
+  tar -xzf fflate-0.8.2.tgz -C fflate --strip-components=1
+  tar -xzf core-js-3.51.0.tgz -C core-js --strip-components=1 package/LICENSE package/package.json
+  tar -xzf esbuild-darwin-arm64-0.25.12.tgz -C esbuild --strip-components=1
+  node /path/to/pdf-vendor-build.mjs "$PWD" /path/to/pdf-engine.js
+
+For other systems, obtain the matching official esbuild platform binary at
+0.25.12 and make its executable available at esbuild/bin/esbuild. The build
+script checks all pinned versions and refuses to patch an unexpected PDF.js
+worker implementation. Copy the resulting identical pdf-engine.js to both
+standard/app/notes/files and local/web, along with pdf-viewer.js and its CSS.
