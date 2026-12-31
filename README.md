@@ -1,4 +1,4 @@
-# 拾页本地版 · Tipo Notes Local 1.6.0
+# 拾页本地版 · Tipo Notes Local 1.6.1
 
 [English](README.en.md) · [下载最新版](https://github.com/tipo0407/tipo-notes-local/releases/latest)
 
@@ -7,6 +7,8 @@
 ![虚构的山野手记，墨黑主题与紧凑列表](docs/notebooks.png)
 
 用文件夹和标签整理笔记，按标题或正文搜索。列表可只看标题与日期，也能切换到带缩略图的摘要。可导入 Markdown 文件或将选中的 Markdown 原文排版为笔记内容。选中文字即可标色，图片支持行内查看和标注。左栏、列表和正文字号可分别调整。
+
+从 1.6.1 起，文件夹的笔记列表和侧栏数量只包括直接存放在其中的笔记。展开并选择子文件夹即可查看里面的笔记。全局搜索仍可跨文件夹查找。
 
 ## 导入文稿与阅读
 

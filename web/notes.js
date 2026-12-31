@@ -426,7 +426,7 @@ function matches(n,f){
   if(f==='all')return true
   if(f==='web')return !!n.link
   if(f==='star')return n.star
-  return f.startsWith('tag:')?n.tags.includes(f.slice(4)):f==='inbox'?keyFor(n)==='inbox':tree.contains(f,keyFor(n))
+  return f.startsWith('tag:')?n.tags.includes(f.slice(4)):keyFor(n)===f
 }
 function visible(){
   return notes.filter(({id,n})=>{
@@ -1474,10 +1474,6 @@ function folderRows(){
   const counts=new Map()
   for(const {n} of notes)if(!n.trash&&showsNote(n)){
     const k=keyFor(n);counts.set(k,(counts.get(k)||0)+1)
-  }
-  for(let i=tree.order.length-1;i>=0;i--){
-    const k=tree.order[i],p=tree.parent.get(k)
-    if(p)counts.set(p,(counts.get(p)||0)+(counts.get(k)||0))
   }
   let html=''
   for(let i=0;i<tree.order.length;i++){

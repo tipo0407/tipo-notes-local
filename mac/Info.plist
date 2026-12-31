@@ -7,8 +7,8 @@
     <key>CFBundleIdentifier</key><string>org.tipolab.notes.local</string>
     <key>CFBundleExecutable</key><string>TipoNotesLocal</string>
     <key>CFBundleIconFile</key><string>TipoNotes</string>
-    <key>CFBundleShortVersionString</key><string>1.6.0</string>
-    <key>CFBundleVersion</key><string>19</string>
+    <key>CFBundleShortVersionString</key><string>1.6.1</string>
+    <key>CFBundleVersion</key><string>20</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>NSHighResolutionCapable</key><true/>
     <key>NSPrincipalClass</key><string>NSApplication</string>

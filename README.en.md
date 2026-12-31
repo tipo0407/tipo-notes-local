@@ -1,4 +1,4 @@
-# Tipo Notes Local 1.6.0
+# Tipo Notes Local 1.6.1
 
 [简体中文](README.md) · [Get the latest release](https://github.com/tipo0407/tipo-notes-local/releases/latest)
 
@@ -7,6 +7,8 @@
 **Your notes stay on your computer.** Open the same encrypted library in the Mac app and your browser. A minimal interface includes Markdown formatting, search, tags and image annotation. No registration or hosted service required.
 
 Organize notes with folders and tags. Switch between compact titles and rich previews, search text, highlight a selection, annotate inline images and adjust each pane’s font size. Import Markdown files or format selected Markdown source as note content.
+
+In 1.6.1, each folder lists and counts only the notes stored directly in it. Expand the folder and select a subfolder to see its notes. Global search still spans folders.
 
 ## Import and read documents
 

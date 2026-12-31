@@ -63,6 +63,28 @@ async function waitUntilSaved(page) {
   }, null, { timeout: 4000 })
 }
 
+async function createFolder(page, title) {
+  await page.locator('#foldersHeading [data-do="addBook"]').click()
+  await page.locator('#modal input[name="title"]').fill(title)
+  await page.locator('#modal button[type="submit"]').click()
+}
+
+async function createChildFolder(page, parentName, title) {
+  await page.locator('#nav .bookrow.folder').filter({ hasText: parentName }).click({ button: 'right' })
+  await page.locator('#menu [role="menuitem"]').getByText('新建子文件夹', { exact: true }).click()
+  await page.locator('#modal input[name="title"]').fill(title)
+  await page.locator('#modal button[type="submit"]').click()
+}
+
+async function createNoteInFolder(page, folderName, title) {
+  const folder = page.locator('#nav .bookrow.folder').filter({ hasText: folderName })
+  await folder.locator('[data-filter]').click()
+  await page.locator('[data-do="new"]:visible').first().click()
+  await page.locator('#title').fill(title)
+  await page.locator('#editor').fill(`Synthetic content ${title}`)
+  await waitUntilSaved(page)
+}
+
 async function main() {
   const executable = process.argv[2]
   if (!executable) fail('Pass the built executable as the first argument')
@@ -200,6 +222,34 @@ async function main() {
     await page.locator('#gateSubmit').click()
     await page.locator('#gate').waitFor({state:'hidden'})
     await waitUntilSaved(page)
+
+    // Folder counts and listings are direct-only; searching still crosses the tree.
+    await createFolder(page, 'Synthetic direct parent')
+    await createChildFolder(page, 'Synthetic direct parent', 'Synthetic direct child')
+    await createChildFolder(page, 'Synthetic direct child', 'Synthetic direct grandchild')
+    await createFolder(page, 'Synthetic empty parent')
+    await createChildFolder(page, 'Synthetic empty parent', 'Synthetic side child')
+    await createNoteInFolder(page, 'Synthetic direct parent', 'Synthetic parent note')
+    await createNoteInFolder(page, 'Synthetic direct child', 'Synthetic child note')
+    await createNoteInFolder(page, 'Synthetic direct grandchild', 'Synthetic grandchild note')
+    await createNoteInFolder(page, 'Synthetic side child', 'Synthetic side child note')
+
+    const folder = name => page.locator('#nav .bookrow.folder').filter({ hasText: name })
+    assert.equal(await folder('Synthetic direct parent').locator('[data-filter] small').innerText(), '1')
+    assert.equal(await folder('Synthetic direct child').locator('[data-filter] small').innerText(), '1')
+    assert.equal(await folder('Synthetic direct grandchild').locator('[data-filter] small').innerText(), '1')
+    assert.equal(await folder('Synthetic empty parent').locator('[data-filter] small').innerText(), '')
+
+    await folder('Synthetic direct parent').locator('[data-filter]').click()
+    assert.deepEqual(await page.locator('#list .row[data-id] .heading').allTextContents(), ['Synthetic parent note'])
+    await folder('Synthetic direct child').locator('[data-filter]').click()
+    assert.deepEqual(await page.locator('#list .row[data-id] .heading').allTextContents(), ['Synthetic child note'])
+    await folder('Synthetic direct grandchild').locator('[data-filter]').click()
+    assert.deepEqual(await page.locator('#list .row[data-id] .heading').allTextContents(), ['Synthetic grandchild note'])
+    await folder('Synthetic direct parent').locator('[data-filter]').click()
+    await page.locator('#search').fill('Synthetic grandchild note')
+    assert.deepEqual(await page.locator('#list .row[data-id] .heading').allTextContents(), ['Synthetic grandchild note'])
+
     process.stdout.write('Synthetic editor smoke test passed.\n')
   } finally {
     if (browser) await browser.close().catch(() => {})
