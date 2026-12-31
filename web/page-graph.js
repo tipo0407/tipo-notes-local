@@ -178,6 +178,84 @@ window.pageGraph = (() => {
     return next
   }
   const moveReady = () => noteImportReady() && !window.noteReader?.busy()
+  // List order ranks graph roots independently of their chapter positions.
+  // Cache the rendered roots for inexpensive drag-over eligibility checks.
+  let renderedList={scope:'',rows:[],byId:new Map(),visible:new Set()}
+  function listRoots(rows) {
+    return rows.filter(row=>row.pageDepth===0&&!row.n.demo&&!row.n.trash&&!parent(row.id))
+  }
+  function captureList(rows) {
+    const scope=listScope(),roots=scope?listRoots(rows):[]
+    renderedList={scope,rows:roots,byId:new Map(roots.map((row,i)=>[row.id,{row,i}])),visible:new Set(rows.map(row=>row.id))}
+  }
+  const listReady=()=>moveReady()&&!!renderedList.scope&&renderedList.scope===listScope()
+  const sameOrder=(a,b)=>a===b||Array.isArray(a)&&Array.isArray(b)&&a.length===b.length&&a.every((id,i)=>id===b[i])
+  function listMove(ids,target,after) {
+    if(!listReady()||!Array.isArray(ids)||!ids.length||typeof after!=='boolean')return null
+    const {rows,byId,visible:visibleIds}=renderedList,to=byId.get(target)
+    if(!to||!activeNote(target))return null
+    const selected=new Set(ids),moving=new Set()
+    for(const id of selected){
+      if(!visibleIds.has(id)||!activeNote(id))return null
+      const top=root(id)
+      if(!selected.has(top)||!byId.has(top)||top===target||byId.get(top).row.groupPinned!==to.row.groupPinned)return null
+      moving.add(top)
+    }
+    const positions=[...moving].map(id=>byId.get(id).i).sort((a,b)=>a-b)
+    // A contiguous block already at this boundary cannot be reordered there.
+    if(positions.at(-1)-positions[0]+1===positions.length&&
+      (after?to.i===positions[0]-1:to.i===positions.at(-1)+1))return null
+    return {moving,rows}
+  }
+  const listDrop=(ids,target,after)=>!!listMove(ids,target,after)
+  // Sync or navigation may refresh the underlying data before a drop/menu
+  // activation. Recheck rendered rows immediately before writing an order.
+  function freshList(){
+    if(!listReady())return false
+    collect()
+    const latest=listRoots(visible())
+    return listReady()&&latest.length===renderedList.rows.length&&latest.every((row,i)=>
+      row.id===renderedList.rows[i].id&&row.groupPinned===renderedList.rows[i].groupPinned)
+  }
+  function enableManualOrder(){
+    if(!freshList())return false
+    const {scope,rows}=renderedList
+    if(!listOrder(scope)&&!saveListOrder(scope,rows.map(row=>row.id)))return false
+    setListSortOverride(scope,null)
+    return true
+  }
+  function reorderList(ids,target,after){
+    if(!freshList())return false
+    const plan=listMove(ids,target,after)
+    if(!plan)return false
+    const {scope}=renderedList,{moving,rows}=plan
+    const ordered=rows.map(row=>row.id),next=ordered.filter(id=>!moving.has(id))
+    const pos=next.indexOf(target)+(after?1:0)
+    next.splice(pos,0,...ordered.filter(id=>moving.has(id)))
+    const before=listOrder(scope),override=listSortOverride(scope)
+    const locations=new Map([...moving,target].map(id=>[id,locationOf(activeNote(id))]))
+    if(!saveListOrder(scope,next))return false
+    setListSortOverride(scope,null)
+    draw()
+    toast(ui('已保存手动排序','Manual order saved'),()=>{
+      if(!moveReady()||!sameOrder(listOrder(scope),next)||listSortOverride(scope)!==null||
+        (!virtualListScope(scope)&&get(scope)?.kind!=='book')||[...locations].some(([id,position])=>!sameLocation(activeNote(id),position))){
+        toast(ui('笔记顺序已发生变化，无法撤销','Note order changed. Unable to undo.'));return
+      }
+      if(!saveListOrder(scope,before))return
+      setListSortOverride(scope,override)
+      draw()
+      toast(ui('已撤销排序','Reorder undone'))
+    })
+    return true
+  }
+  function listStep(id,delta,apply=false){
+    if(!listReady()||![1,-1].includes(delta))return false
+    const item=renderedList.byId.get(id)
+    if(!item)return false
+    const target=renderedList.rows[item.i+delta]?.id
+    return !!target&&(apply?reorderList([id],target,delta===1):listDrop([id],target,delta===1))
+  }
   // Validate the entire move before updating any record. Use live records for
   // content and location checks because a sync may arrive while a menu is open.
   function moveToFolder(ids,book) {
@@ -318,7 +396,7 @@ window.pageGraph = (() => {
     for(const n of rows) for(let k=n.book;k&&!selected.has(k);k=tree.parent.get(k))selected.add(k)
     const only=object=>Object.fromEntries(Object.entries(object).filter(([k])=>selected.has(k)))
     return exportBundle({format:'tipo/notes/2',books:only(books),parents:only(Object.fromEntries(tree.parent)),
-      bookStyles:only(backupBookStyles()),bookOrders:only(backupBookOrders()),notes:rows},filename(nameOf(get(id))).slice(0,75),true)
+      bookStyles:only(backupBookStyles()),bookOrders:only(backupBookOrders()),noteOrders:backupListOrders(rows),notes:rows},filename(nameOf(get(id))).slice(0,75),true)
   }
   function metadata(source,copy) {
     const {sortOrder,icon,year,cover,childStyle,seriesId}=source
@@ -350,7 +428,31 @@ window.pageGraph = (() => {
       metadata(n,entry.copy)
     }
   }
-  function restore(batch,mapped) {
+  function restoreListOrders(value,batch,mapped){
+    if(!value||typeof value!=='object'||Array.isArray(value))return
+    const byId=new Map(batch.filter(item=>item.id).map(item=>[item.id,item])),byScope=new Map()
+    for(const [source,raw] of Object.entries(value)){
+      const scope=virtualListScope(source)?source:mapped.get(source)
+      const order=cleanListOrder(raw)
+      if(!scope||!order)continue
+      // Only rank imported root pages in the source scope. Existing note IDs
+      // cannot be captured by stale backup references or ID collisions.
+      const added=order.map(id=>byId.get(id)).filter(item=>item&&!byId.has(item.parent)&&
+        (source==='all'||item.source===source)).map(item=>item.next)
+      if(!added.length)continue
+      if(!byScope.has(scope))byScope.set(scope,[])
+      for(const id of added)byScope.get(scope).push(id)
+    }
+    for(const [scope,added] of byScope){
+      const existing=notes.filter(({n})=>!n.demo&&(scope==='all'||keyFor(n)===scope))
+      const previous=listOrder(scope)||[],existingIds=new Set(existing.map(row=>row.id))
+      const roots=listRoots(projectList(existing.filter(row=>!row.n.trash),(a,b)=>
+        Number(b.groupPinned)-Number(a.groupPinned)||compareNotes(a,b,automaticSorts.includes(sort)?sort:'updated')))
+      const merged=[...new Set([...previous.filter(id=>existingIds.has(id)&&!parent(id)),...roots.map(row=>row.id),...added])]
+      saveListOrder(scope,merged)
+    }
+  }
+  function restore(batch,mapped,noteOrders) {
     const used=new Set(lib.keys()), remap=new Map(), series=new Map()
     for (const id of used) {
       const value=get(id)?.seriesId
@@ -392,8 +494,9 @@ window.pageGraph = (() => {
       }
       lib.save(next,copy)
     }
+    restoreListOrders(noteOrders,batch,mapped)
   }
-  return {index,parent,children,roots,projectList,ancestors,walk,root,isCollection,year,style,open,
+  return {index,parent,children,roots,projectList,captureList,enableManualOrder,listDrop,reorderList,listStep,ancestors,walk,root,isCollection,year,style,open,
     context,label,appendOrder,move:relocate,moveFolder,moveToFolder,copySource,link,copyLink,start,follow,
     snapshot,backup,prepareRestore,restore}
 })()

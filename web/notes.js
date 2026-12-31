@@ -250,6 +250,67 @@ const keyFor = n => Object.hasOwn(books,n.book)?n.book:'inbox'
 const bookLabel = id=>id==='inbox'?ui('未分类','Unfiled'):books[id]
 const bookPath = id=>id==='inbox'?bookLabel(id):tree.path(id)
 const nameOf = n=> n.title.trim()||ui('无标题笔记',"Untitled Note")
+// A folder's manual order travels with its folder record. All Notes and
+// Unfiled are virtual views, with only opaque IDs stored as device preferences.
+const automaticSorts=['updated','created','name']
+const manualOrderKey=scope=>'note-manual-order:'+scope
+const manualSortKey=scope=>'note-manual-sort:'+scope
+const virtualListScope=scope=>scope==='all'||scope==='inbox'
+function listScope(){return !query&&(filter==='all'||Object.hasOwn(books,filter))?filter:''}
+function cleanListOrder(value){
+  return Array.isArray(value)?[...new Set(value.filter(id=>typeof id==='string'&&/^(?!b-|inbox$)[\w-]{1,80}$/.test(id)))]:null
+}
+function listOrder(scope){
+  if(!scope)return null
+  let value
+  if(virtualListScope(scope)){
+    try{value=JSON.parse(localStorage.getItem(manualOrderKey(scope)))}catch{}
+  }else value=get(scope)?.noteOrder
+  return cleanListOrder(value)
+}
+function saveListOrder(scope,order){
+  if(!scope)return false
+  if(virtualListScope(scope)){
+    try{
+      if(order===null)localStorage.removeItem(manualOrderKey(scope))
+      else localStorage.setItem(manualOrderKey(scope),JSON.stringify(order))
+      return true
+    }catch{toast(ui('无法保存手动排序','Could not save manual order'));return false}
+  }
+  const book=get(scope)
+  if(book?.kind!=='book')return false
+  if(order===null&&lib.get(scope)===undefined)return true
+  const next={...book}
+  if(order===null)delete next.noteOrder
+  else next.noteOrder=order
+  if(new Blob([JSON.stringify(next)]).size>1600000){toast(ui('手动排序列表过大','Manual order is too large'));return false}
+  lib.save(scope,next)
+  return true
+}
+function listSortOverride(scope){
+  const value=scope&&localStorage.getItem(manualSortKey(scope))
+  return automaticSorts.includes(value)?value:null
+}
+function setListSortOverride(scope,value){
+  if(value)localStorage.setItem(manualSortKey(scope),value)
+  else localStorage.removeItem(manualSortKey(scope))
+}
+function listSort(scope=listScope(),order=listOrder(scope)){
+  return order?(listSortOverride(scope)||'manual'):(automaticSorts.includes(sort)?sort:'updated')
+}
+function chooseListSort(value){
+  const scope=listScope(),order=listOrder(scope)
+  if(value==='manual'){
+    if(scope&&pageGraph.enableManualOrder())drawList()
+    return
+  }
+  if(scope&&order)setListSortOverride(scope,value)
+  else localStorage.setItem('note-order',sort=value)
+  drawList()
+}
+function compareNotes(a,b,mode){
+  return mode==='name'?nameOf(a.n).localeCompare(nameOf(b.n),language):b.n[mode]-a.n[mode]
+}
 function toast(message,undo) {
   const el=$('#toast')
   el.textContent=message;el.hidden=false
@@ -397,9 +458,9 @@ function shortTime(ts,full=false){
   if(language==='en')return d.toLocaleDateString('en',{month:'short',day:'numeric',...(full||d.getFullYear()!==now.getFullYear()?{year:'numeric'}:{})})+(full?'  '+time:'')
   return (full||d.getFullYear()!==now.getFullYear()?d.getFullYear()+'年':'')+(d.getMonth()+1)+'月'+d.getDate()+'日'+(full?'  '+time:'')
 }
-function rowTime(n){
+function rowTime(n,mode){
   if(n.demo)return ui('<time title="示例笔记">示例</time>',"<time title=\"Example Note\">Example</time>")
-  const ts=n[sort==='created'?'created':'updated'],d=new Date(ts),now=new Date()
+  const ts=n[mode==='created'?'created':'updated'],d=new Date(ts),now=new Date()
   if(!Number.isFinite(d.getTime()))return ui('<time title="时间未知">—</time>',"<time title=\"Unknown time\">—</time>")
   const date=language==='en'?d.toLocaleDateString('en',{month:'short',day:'numeric',year:'numeric'}):d.getFullYear()+'/'+(d.getMonth()+1)+'/'+d.getDate()
   const time=[d.getHours(),d.getMinutes(),d.getSeconds()].map(v=>String(v).padStart(2,'0')).join(':')
@@ -437,9 +498,11 @@ function visible(){
     const text=[n.title,n.link,pageGraph.context(id,n),n.tags.join(' '),...(n.files||[]).map(f=>f.name),summary(n).text].join(' ').toLowerCase()
     return query.split(/\s+/).every(word=>text.includes(word))
   })
+  const scope=listScope(),order=listOrder(scope),mode=listSort(scope,order)
+  const ranks=mode==='manual'?new Map(order.map((id,i)=>[id,i])):null
   const compare=(a,b)=>Number(b.groupPinned??b.n.pin)-Number(a.groupPinned??a.n.pin)||Number(!!a.n.demo)-Number(!!b.n.demo)||
-    (sort==='name'?nameOf(a.n).localeCompare(nameOf(b.n),language):b.n[sort]-a.n[sort])
-  return !query&&(filter==='all'||Object.hasOwn(books,filter))?pageGraph.projectList(rows,compare):rows.sort(compare)
+    (ranks?((ranks.get(a.id)??ranks.size)-(ranks.get(b.id)??ranks.size))||compareNotes(a,b,'updated'):compareNotes(a,b,mode))
+  return scope?pageGraph.projectList(rows,compare):rows.sort(compare)
 }
 function navRow(id,k,label,col,count=notes.filter(({n})=>matches(n,id)).length,draggable=false) {
   return '<button class="'+(filter===id?'selected':'')+'" data-filter="'+esc(id)+'"'+(draggable?' draggable="true"':'')+'><span style="color:'+(col||'inherit')+'">'+icon(k)+'</span><span class="ellipsis">'+esc(label)+'</span><small>'+(count||'')+'</small></button>'
@@ -473,7 +536,8 @@ function drawList(rows=visible()){
   const focused=active?.closest('#list .noterow')&&(active.dataset.id||active.dataset.noteMenu)
   const caption=query?ui('搜索结果',"Search Results"):filters[filter]?.[0]||bookLabel(filter)||filter.slice(4)
   $('#layout h1').textContent=caption;$('#total').textContent=rows.length
-  const compact=view==='compact'
+  const compact=view==='compact',mode=listSort()
+  pageGraph.captureList(rows)
   drawView()
   let group='',html=''
   const childFolders=folderListChildren(),parentFolder=!query?tree.parent.get(filter):'',directCounts=new Map()
@@ -490,7 +554,7 @@ function drawList(rows=visible()){
   for (const {id,n,pageDepth,hasChildren,lastChild,groupPinned,branchDepths} of rows) {
     const grouped=pageDepth!==undefined,pinned=groupPinned??n.pin
     if(!compact&&!pageDepth){
-      const next=pinned?ui('置顶',"Pinned"):n.demo?ui('示例笔记',"Example Note"):sort==='name'?ui('按名称',"By Name"):new Date(n[sort]).toDateString()===new Date().toDateString()?ui('今天',"Today"):ui('更早',"Earlier")
+      const next=pinned?ui('置顶',"Pinned"):n.demo?ui('示例笔记',"Example Note"):mode==='manual'?ui('手动排序','Manual order'):mode==='name'?ui('按名称',"By Name"):new Date(n[mode]).toDateString()===new Date().toDateString()?ui('今天',"Today"):ui('更早',"Earlier")
       if(group!==next) { group=next;html+='<div class="divider">'+(pinned?icon('pin'):'')+next+'</div>' }
     }
     const heading='<span class="heading">'+esc(nameOf(n))+'</span>'
@@ -504,14 +568,14 @@ function drawList(rows=visible()){
       const path=simplePath?'':pageGraph.label(id,n)
       const y=simplePath?pageGraph.year(id):null
       const showYear=y&&(!pageDepth||y!==pageGraph.year(pageGraph.parent(id)))
-      html+=(path?'<span class="page-caption">'+heading+path+'</span>':heading)+(showYear?'<span class="page-list-year">'+y+'</span>':'')+rowTime(n)
+      html+=(path?'<span class="page-caption">'+heading+path+'</span>':heading)+(showYear?'<span class="page-list-year">'+y+'</span>':'')+rowTime(n,mode)
     }
     else{
       const info=summary(n)
       html+='<div class="rowtop">'+heading+
         (n.star?'<span class="star">'+icon('star')+'</span>':'')+(n.link?icon('link'):'')+'</div>'+
         '<div class="snippet"><span>'+esc(info.text.slice(0,128)||n.link||n.files?.[0]?.name||(info.image?ui('图片',"Photo"):ui('暂无内容',"No content")))+'</span>'+(info.image?'<img alt="" src="'+info.image+'">':'')+'</div>'+
-        '<div class="rowend">'+icon(keyFor(n)==='inbox'?'folder':'book')+'<span class="ellipsis">'+esc(pageGraph.context(id,n))+'</span>'+rowTime(n)+'</div>'
+        '<div class="rowend">'+icon(keyFor(n)==='inbox'?'folder':'book')+'<span class="ellipsis">'+esc(pageGraph.context(id,n))+'</span>'+rowTime(n,mode)+'</div>'
     }
     html+='</button>'
     if(pageDepth)html+='<span class="page-branch" aria-hidden="true">'+branchDepths.map(d=>'<i style="--ancestor-depth:'+d+'"></i>').join('')+'</span>'
@@ -730,7 +794,9 @@ function create(extra={}) {
   if(filter==='trash'||!matches(n,filter))filter='all'
   $('#search').value=query=''
   if(!fits(n))return
-  lib.save(id,n);openNote(id,!n.title);$('#list').scrollTop=0
+  lib.save(id,n);openNote(id,!n.title)
+  if(listSort()==='manual')$('#list .row.current')?.scrollIntoView({block:'nearest'})
+  else $('#list').scrollTop=0
   if(n.title) editor.focus()
 }
 function fits(doc){
@@ -1797,6 +1863,16 @@ function backupBookStyles(){
 function backupBookOrders(){
   return Object.fromEntries(tree.orders)
 }
+function backupListOrders(rows){
+  const selected=new Set(rows.map(n=>n.id)),result={}
+  for(const scope of ['all',...Object.keys(books)]){
+    const order=listOrder(scope)
+    if(!order)continue
+    const filtered=order.filter(id=>selected.has(id))
+    if(filtered.length)result[scope]=filtered
+  }
+  return result
+}
 function restoredBookStyle(styles,id){
   const value=styles&&typeof styles==='object'&&Object.hasOwn(styles,id)?styles[id]:null
   return noteImports.validStyle(value)?{readingStyle:value}:{}
@@ -1835,7 +1911,8 @@ function backup(){
   if(!lib.ready||unsaved||composing||updateLocked||locking||pendingPicker||pendingImports||pendingAdds||pendingExports){
     toast(ui('请先完成当前编辑或文件操作，再导出备份。','Finish the edit or file operation before exporting.'));return
   }
-  const data={format:'tipo/notes/2',books,parents:Object.fromEntries(tree.parent),bookStyles:backupBookStyles(),bookOrders:backupBookOrders(),notes:notes.filter(x=>!x.n.demo).map(({id,n})=>pageGraph.snapshot(id,n))}
+  const rows=notes.filter(x=>!x.n.demo).map(({id,n})=>pageGraph.snapshot(id,n))
+  const data={format:'tipo/notes/2',books,parents:Object.fromEntries(tree.parent),bookStyles:backupBookStyles(),bookOrders:backupBookOrders(),noteOrders:backupListOrders(rows),notes:rows}
   return exportBundle(data,ui('拾页本地版','Tipo Notes Local')+'-'+new Date().toISOString().slice(0,10))
 }
 let pendingImports=0, pendingExports=0
@@ -1873,14 +1950,14 @@ async function restore(file) {
     let confirmed=false
     ask(ui('导入备份',"Import backup"),ui('<p>恢复 ',"<p>Restore ")+imported.order.length+ui(' 个文件夹和 '," folders and ")+batch.length+ui(' 篇笔记、'," notes, with ")+assets.length+ui(' 个原件。相同路径的文件夹将合并，笔记始终新增。</p>'," originals. Folders at the same path will be merged. Notes will be added as new items.</p>"),ui('导入',"Import"),()=>{
       confirmed=true
-      void commitImport(imported,names,batch,assets,data.bookStyles)
+      void commitImport(imported,names,batch,assets,data.bookStyles,data.noteOrders)
     })
     modal.addEventListener('close',()=>{if(!confirmed){pendingImports--;layout.inert=false}},{once:true})
     handoff=true
   } catch {toast(ui('无法导入，请检查备份文件的格式和大小',"Import failed. Check the backup format and size."))}
   finally {if(!handoff){pendingImports--;layout.inert=false}}
 }
-async function commitImport(imported,names,batch,assets,bookStyles) {
+async function commitImport(imported,names,batch,assets,bookStyles,noteOrders) {
   try{
     for(const [i,asset] of assets.entries()){
       toast(ui('正在保存原件 ',"Saving originals ")+(i+1)+' / '+assets.length)
@@ -1890,7 +1967,7 @@ async function commitImport(imported,names,batch,assets,bookStyles) {
     if(!await lib.sync())throw Error(lib.status)
     collect()
     const mapped=restoreFolders(imported,names,bookStyles)
-    pageGraph.restore(batch,mapped)
+    pageGraph.restore(batch,mapped,noteOrders)
     navigate('all')
     if(await lib.flush())toast(ui('已导入 ',"Imported ")+batch.length+ui(' 篇笔记'," notes"))
     else toast(ui('导入仍有未保存内容，请保留窗口并重试保存。',"Some imported items are pending. Keep this window open and retry saving."))
@@ -2537,7 +2614,7 @@ function editNoteSource(target){
 function exportNote(target){
   const n=availableNote(target)
   if(!n)return
-  if(n.files?.length)exportBundle({format:'tipo/notes/2',books,parents:Object.fromEntries(tree.parent),bookStyles:backupBookStyles(),bookOrders:backupBookOrders(),notes:[pageGraph.snapshot(target,n)]},filename(nameOf(n)).slice(0,75))
+  if(n.files?.length)exportBundle({format:'tipo/notes/2',books,parents:Object.fromEntries(tree.parent),bookStyles:backupBookStyles(),bookOrders:backupBookOrders(),noteOrders:backupListOrders([{id:target}]),notes:[pageGraph.snapshot(target,n)]},filename(nameOf(n)).slice(0,75))
   else download(nameOf(n).replace(/[/:]/g,'-').slice(0,80)+'.html','<!doctype html><html lang="zh-CN"><meta charset="UTF-8"><title>'+esc(nameOf(n))+'</title><style>body{max-width:760px;margin:50px auto;font:17px/1.8 system-ui;padding:0 20px;white-space:pre-wrap}img{max-width:100%}blockquote{border-left:3px solid #75a08a;padding-left:15px}</style><h1>'+esc(nameOf(n))+'</h1>'+(n.link?'<p>'+esc(n.link)+'</p>':'')+clean(n.html,true)+'</html>','text/html')
 }
 function noteDetails(target){
@@ -2559,6 +2636,7 @@ function noteMenu(anchor,target,point){
   const select=window.notePages?.selectMenuItem(anchor,target)
   menu(anchor,[['folder',ui('移到文件夹',"Move to folder"),()=>moveNoteMenu(anchor,target,point)],
     ...(select?[select]:[]),
+    ...(window.notePages?.listStepMenu(anchor,target)||[]),
     ['pin',n.pin?ui('取消置顶',"Unpin"):ui('置顶笔记',"Pin note"),()=>toggleNote(target,'pin',!n.pin)],
     ['star',n.star?ui('取消星标',"Unstar"):ui('添加星标',"Star"),()=>toggleNote(target,'star',!n.star)],null,
     ['tag',ui('编辑标签',"Edit tags"),()=>editNoteTags(target)],['copy',ui('创建副本',"Create copy"),()=>copyNote(target)],
@@ -2614,7 +2692,10 @@ function act(action,anchor) {
     case 'clip':clip();break
     case 'type':menu(anchor,[['note',ui('正文',"Body"),()=>format('formatBlock','<div>')],['bold',ui('标题',"Heading"),()=>format('formatBlock','<h2>')],['bold',ui('小标题',"Subheading"),()=>format('formatBlock','<h3>')],['quote',ui('引用',"Quote"),()=>format('formatBlock','<blockquote>')],['code',ui('代码块',"Code block"),()=>format('formatBlock','<pre>')]])
       break
-    case 'sort':menu(anchor,[['updated',ui('最近编辑',"Last edited")],['created',ui('创建时间',"Date created")],['name',ui('标题名称',"Title")]].map(([k,s])=>[sort===k?'check':'sort',s,()=>{localStorage.setItem('note-order',sort=k);drawList()}]));break
+    case 'sort':{
+      const mode=listSort()
+      menu(anchor,[['updated',ui('最近编辑',"Last edited")],['created',ui('创建时间',"Date created")],['name',ui('标题名称',"Title")],...(listScope()?[['manual',ui('手动排序','Manual order')]]:[])].map(([k,s])=>[mode===k?'check':'sort',s,()=>chooseListSort(k)]));break
+    }
     case 'view':toggleView();break
     case 'search':
       layout.classList.remove('collapsed','focus')

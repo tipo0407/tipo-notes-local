@@ -220,6 +220,16 @@
       refreshSelection()
     }]
   }
+  function listStepMenu(anchor, id) {
+    if (!anchor?.closest('#list .noterow') || !has(id) || !graph()) return []
+    return [-1, 1].filter(direction => graph().listStep(id, direction)).map(direction => [
+      direction < 0 ? 'folderUp' : 'folderDown',
+      direction < 0 ? ui('上移', 'Move up') : ui('下移', 'Move down'),
+      () => {
+        if (!graph().listStep(id, direction, true)) toast(ui('排序未完成，请重试', 'Could not reorder. Try again.'))
+      }
+    ])
+  }
   function handleListClick(e, row) {
     if (!row?.matches('#list .row[data-id]')) return false
     const id = row.dataset.id, multiple = e.metaKey || e.ctrlKey
@@ -454,7 +464,7 @@
     draw()
     toast(n.template ? ui('已取消结构模板', 'Structure template removed.') : ui('已保存为结构模板', 'Saved as a reusable structure template.'))
   }
-  function menuItems(id) {
+  function menuItems(id, anchor) {
     if (!has(id) || !graph()) return []
     const n = get(id), parent = graph().parent(id), list = siblings(parent), ix = list.indexOf(id)
     const items = [
@@ -462,7 +472,7 @@
       ['folder', ui('移动到页面…', 'Move to page…'), () => moveDialog(id)],
       ['settings', ui('页面属性…', 'Page properties…'), () => properties(id)]
     ]
-    if (parent || graph().isCollection(id)) {
+    if (parent || graph().isCollection(id) && !anchor?.closest('#list .noterow')) {
       if (ix > 0) items.push(['sort', ui('上移一位', 'Move up'), () => moveSibling(id, -1)])
       if (ix >= 0 && ix < list.length - 1) items.push(['sort', ui('下移一位', 'Move down'), () => moveSibling(id, 1)])
     }
@@ -671,13 +681,32 @@
     const book = target.dataset.subfolder || target.querySelector('[data-filter]')?.dataset.filter
     if (Object.hasOwn(books,book)) return {target, book}
   }
+  function edgePosition(y, target) {
+    const rect = target.getBoundingClientRect(), percent = (y - rect.top) / Math.max(1, rect.height)
+    return percent < .23 ? 'before' : percent > .77 ? 'after' : ''
+  }
+  function lastListRow(root) {
+    let last = root
+    while (Number(last.nextElementSibling?.dataset.pageDepth) > 0) last = last.nextElementSibling
+    return last
+  }
+  function listDropAction(target, position) {
+    const id = target.dataset.pageDrop, after = position === 'after'
+    const rootId = graph().root(id)
+    const root = id === rootId ? target : $('#list .noterow[data-page-drop="'+CSS.escape(rootId)+'"]')
+    if (!root) return
+    const last = after ? lastListRow(root) : root
+    // The bottom edge of the final subpage is also the end of its root's
+    // subtree. Other subpage edges cannot turn a root into a child.
+    if (id !== rootId && (!after || target !== last)) return
+    if (graph().listDrop(dragged, rootId, after)) return {target: last, listTarget: rootId, position}
+  }
   function dropPosition(y, target) {
     if (target.hasAttribute('data-page-root-drop')) return {parent: '', before: '', position: 'inside'}
     const id = target.dataset.pageDrop, source = dragged[0]
     if (!has(id) || id === source) return
-    const rect = target.getBoundingClientRect(), percent = (y - rect.top) / Math.max(1, rect.height)
     const ordered = graph().parent(id) || graph().isCollection(id)
-    const position = ordered && percent < .23 ? 'before' : ordered && percent > .77 ? 'after' : 'inside'
+    const position = ordered && edgePosition(y, target) || 'inside'
     const parent = position === 'inside' ? id : graph().parent(id)
     if (parent === source || graph().ancestors(parent).includes(source)) return
     const adjacent = siblings(parent).filter(k => k !== source)
@@ -689,8 +718,12 @@
     if (!dragged.length || blocked() || !graph() || dragged.some(id => !has(id))) return
     const folder = folderDropTarget(el)
     if (folder) return folder
-    if (dragged.length !== 1) return
     const target = el?.closest?.('[data-page-drop],[data-page-root-drop]')
+    if (dragFromList && target?.matches('#list .noterow') && dragged.some(id => !graph().parent(id))) {
+      const position = edgePosition(y, target)
+      if (position) return listDropAction(target, position)
+    }
+    if (dragged.length !== 1) return
     const action = target && dropPosition(y, target)
     if (action) return {target, ...action}
   }
@@ -760,6 +793,9 @@
     if (!action) return
     if (action.book) {
       if (graph().moveToFolder(ids,action.book)) cancelSelection()
+    } else if (action.listTarget) {
+      if (graph().reorderList(ids, action.listTarget, action.position === 'after')) cancelSelection()
+      else toast(ui('排序未完成，请重试', 'Could not reorder. Try again.'))
     } else if (graph().move(ids[0], action.parent, action.before)) {
       if (action.parent) unfold(action.parent)
       drawNav()
@@ -778,5 +814,5 @@
     noteDragClick = false
   }, true)
   window.notePages = {drawNav, drawList, renderEditor, renderReader, readerKey, menuItems, createItems,
-    selectMenuItem, handleListClick, cancelSelection}
+    selectMenuItem, listStepMenu, handleListClick, cancelSelection}
 })()

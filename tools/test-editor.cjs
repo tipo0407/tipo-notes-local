@@ -239,6 +239,15 @@ async function main() {
     await createNoteInFolder(page, 'Synthetic side child', 'Synthetic side child note')
 
     const folder = name => page.locator('#nav .bookrow.folder').filter({ hasText: name })
+    await folder('Synthetic direct parent').locator('[data-filter]').click()
+    await page.locator('#listPane header [data-do="sort"]').click()
+    const folderSortMenu = page.locator('#menu [role="menuitem"]')
+    const folderSortChoices = (await folderSortMenu.allTextContents()).join(' ')
+    assert.match(folderSortChoices, /手动排序/)
+    assert.match(folderSortChoices, /最近编辑/)
+    assert.match(folderSortChoices, /创建时间/)
+    assert.match(folderSortChoices, /标题名称/)
+    await page.keyboard.press('Escape')
     assert.equal(await folder('Synthetic direct parent').locator('[data-filter] small').innerText(), '1')
     assert.equal(await folder('Synthetic direct child').locator('[data-filter] small').innerText(), '1')
     assert.equal(await folder('Synthetic direct grandchild').locator('[data-filter] small').innerText(), '1')
@@ -268,6 +277,18 @@ async function main() {
     await page.locator('#toast button').waitFor({ state: 'visible' })
     await page.locator('#toast button').click()
     await page.locator('#list .row[data-id]').filter({ hasText: 'Synthetic parent note' }).waitFor({ state: 'visible' })
+
+    // Moving a note above another keeps them siblings and survives navigation.
+    await createNoteInFolder(page, 'Synthetic direct parent', 'Synthetic second note')
+    const pair = page.locator('#list .row[data-id]')
+    const initialPair = await pair.locator('.heading').allTextContents()
+    assert.equal(initialPair.length, 2)
+    await pair.nth(1).dragTo(pair.first(), { targetPosition: { x: 40, y: 2 } })
+    await waitUntilSaved(page)
+    await folder('Synthetic direct child').locator('[data-filter]').click()
+    await folder('Synthetic direct parent').locator('[data-filter]').click()
+    assert.deepEqual(await pair.locator('.heading').allTextContents(), initialPair.reverse())
+    assert.equal(await page.locator('#list .noterow.is-subpage').count(), 0)
 
     // Folder sibling order can be changed from the touch friendly more menu.
     await createFolder(page, 'Synthetic menu A')

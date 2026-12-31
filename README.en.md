@@ -1,4 +1,4 @@
-# Tipo Notes Local 1.6.4
+# Tipo Notes Local 1.6.5
 
 [简体中文](README.md) · [Get the latest release](https://github.com/tipo0407/tipo-notes-local/releases/latest)
 
@@ -7,6 +7,12 @@
 **Your notes stay on your computer.** Open the same encrypted library in the Mac app and your browser. A minimal interface includes Markdown formatting, search, tags and image annotation. No registration or hosted service required.
 
 Organize notes with folders and tags. Switch between compact titles and rich previews, search text, highlight a selection, annotate inline images and adjust each pane’s font size. Import Markdown files or format selected Markdown source as note content.
+
+## Manual order
+
+Drag a note to the top or bottom edge of another note in the middle column. Release when the line appears to switch to manual order. Use Command-click (Ctrl-click on Windows and Linux) or Shift-click to select multiple notes, then drag any of them. They keep their relative order. Subpages travel with their parent and pinned notes stay in a separate group. You can also choose Move up or Move down from a note’s ellipsis menu. Choose Undo to reverse the last move.
+
+Each folder remembers its own order. Sort by date or title at any time and choose Manual order to return. All Notes and Unfiled remember their order on this device.
 
 ## Move notes
 
