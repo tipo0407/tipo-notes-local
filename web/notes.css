@@ -664,3 +664,16 @@ article:has(#photos:not([hidden])) #editor{min-height:70px;flex:none}
 .page-caption{min-width:0;display:grid;flex:1;gap:1px}
 .page-caption .heading,.page-caption .page-context{display:block;max-width:100%;min-width:0}
 .page-caption .page-context{font-size:max(11px,calc(var(--size-list) - 3px));line-height:1.35;color:var(--muted);font-weight:400}
+
+/* Direct child folders appear above a parent folder's own notes. */
+#list .subfolder-entry,#list .folder-back{display:flex;align-items:center;width:100%;min-width:0;text-align:left;border:0;border-radius:8px;color:var(--ink2)}
+#list .subfolder-entry{gap:9px;min-height:39px;padding:6px 10px;margin:2px 0;font-size:var(--size-list)}
+#list .subfolder-entry:hover,#list .subfolder-entry:focus-visible,#list .folder-back:hover,#list .folder-back:focus-visible{background:var(--hover);color:var(--ink)}
+#list .subfolder-icon{display:flex;flex:none;color:var(--green)}
+#list .subfolder-icon svg{width:17px;height:17px}
+#list .subfolder-entry small{margin-left:auto;flex:none;color:var(--muted);font-size:11px;font-variant-numeric:tabular-nums}
+#list .subfolder-arrow{flex:none;color:var(--muted);font-size:21px;line-height:1}
+#list .folder-back{gap:5px;min-height:24px;padding:1px 9px;margin:0 0 3px;font-size:11px;color:var(--muted)}
+#list .folder-back svg{width:13px;height:13px;flex:none}
+#listPane.is-compact #list .subfolder-entry{min-height:35px}
+#listPane.is-compact #list .folder-back{min-height:22px}

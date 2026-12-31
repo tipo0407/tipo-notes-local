@@ -62,6 +62,7 @@
   }
   function openPage(id, mode) {
     if (!has(id) || blocked()) return
+    cancelSelection()
     unfold(id)
     graph().open(id, mode)
   }
@@ -139,6 +140,126 @@
         heading.prepend(mark)
       }
     }
+    refreshSelection()
+  }
+  // The open note and the selection have separate state. A plain click
+  // still opens a note, while selection gestures leave the editor alone.
+  const selectedNotes = new Set()
+  let selectionAnchor = '', selectingNotes = false, explicitSelection = false
+  let selectionFilter, selectionQuery
+  const noteRows = () => [...$('#list').querySelectorAll('.row[data-id]')].filter(row => has(row.dataset.id))
+  function selectionBar() {
+    let bar = $('#listPane .note-selection')
+    if (bar) return bar
+    bar = element('div', 'note-selection')
+    const count = element('span', 'note-selection-count')
+    count.setAttribute('role', 'status')
+    const move = button('note-selection-move', '', 'folder', selectionMoveMenu, '')
+    move.setAttribute('aria-haspopup', 'menu')
+    move.setAttribute('aria-expanded', 'false')
+    const cancel = element('button', 'note-selection-cancel')
+    cancel.type = 'button'
+    cancel.onclick = () => cancelSelection(true)
+    bar.append(count, move, cancel)
+    $('#listPane header').after(bar)
+    return bar
+  }
+  function refreshSelection() {
+    if (selectionFilter !== filter || selectionQuery !== query) {
+      endNoteDrag()
+      selectedNotes.clear()
+      selectionAnchor = ''
+      selectingNotes = explicitSelection = false
+      selectionFilter = filter; selectionQuery = query
+    }
+    let bar = $('#listPane .note-selection')
+    if (!selectingNotes && !bar && !dragFromList) {
+      if (selectionAnchor && (!has(selectionAnchor) || !$('#list .row[data-id="'+CSS.escape(selectionAnchor)+'"]'))) selectionAnchor = ''
+      return
+    }
+    const rows = noteRows(), visibleIds = new Set(rows.map(row => row.dataset.id))
+    if (dragFromList && dragged.some(id => !visibleIds.has(id))) endNoteDrag()
+    for (const id of selectedNotes) if (!visibleIds.has(id)) selectedNotes.delete(id)
+    if (!visibleIds.has(selectionAnchor)) selectionAnchor = ''
+    if (!rows.length || !selectedNotes.size && !explicitSelection) selectingNotes = explicitSelection = false
+    for (const row of $('#list').querySelectorAll('.row[data-id]')) {
+      if (selectingNotes && visibleIds.has(row.dataset.id)) row.setAttribute('aria-pressed', String(selectedNotes.has(row.dataset.id)))
+      else row.removeAttribute('aria-pressed')
+    }
+    if (!selectingNotes) {
+      if (bar?.contains(menuOrigin)) closeMenu()
+      bar?.remove()
+      return
+    }
+    bar = bar || selectionBar()
+    bar.querySelector('.note-selection-count').textContent = ui('已选 '+selectedNotes.size+' 篇', selectedNotes.size+' selected')
+    const move = bar.querySelector('.note-selection-move'), cancel = bar.querySelector('.note-selection-cancel')
+    move.querySelector('span').textContent = move.title = ui('移动', 'Move')
+    move.setAttribute('aria-label', ui('移动到文件夹', 'Move to folder'))
+    move.disabled = !selectedNotes.size
+    cancel.textContent = ui('取消', 'Cancel')
+  }
+  function cancelSelection(restoreFocus = false) {
+    const wasSelecting = selectingNotes || !!dragged.length
+    const focus = selectionAnchor && $('#list .row[data-id="'+CSS.escape(selectionAnchor)+'"]')
+    endNoteDrag()
+    selectingNotes = explicitSelection = false
+    selectedNotes.clear()
+    selectionAnchor = ''
+    refreshSelection()
+    if (restoreFocus && wasSelecting) (focus || $('#list .row.current'))?.focus({preventScroll: true})
+    return wasSelecting
+  }
+  function selectMenuItem(anchor, id) {
+    if (!anchor?.closest('#list .noterow') || !has(id)) return null
+    return ['check', ui('多选笔记', 'Select notes'), () => {
+      if (!noteRows().some(row => row.dataset.id === id)) return
+      selectingNotes = explicitSelection = true
+      selectedNotes.add(id)
+      selectionAnchor = id
+      refreshSelection()
+    }]
+  }
+  function handleListClick(e, row) {
+    if (!row?.matches('#list .row[data-id]')) return false
+    const id = row.dataset.id, multiple = e.metaKey || e.ctrlKey
+    if (!has(id)) {
+      if (multiple || e.shiftKey || explicitSelection) { e.preventDefault(); return true }
+      cancelSelection(); return false
+    }
+    if (!multiple && !e.shiftKey && !explicitSelection) {
+      cancelSelection()
+      selectionAnchor = id
+      return false
+    }
+    e.preventDefault()
+    if (!selectingNotes && selectionAnchor && selectionAnchor !== id) selectedNotes.add(selectionAnchor)
+    selectingNotes = true
+    if (e.shiftKey) {
+      const ids = noteRows().map(row => row.dataset.id)
+      const start = ids.indexOf(selectionAnchor), end = ids.indexOf(id)
+      if (!multiple) selectedNotes.clear()
+      if (start < 0) { selectedNotes.add(id); selectionAnchor = id }
+      else for (const k of ids.slice(Math.min(start,end),Math.max(start,end)+1)) selectedNotes.add(k)
+    } else {
+      if (selectedNotes.has(id)) selectedNotes.delete(id)
+      else selectedNotes.add(id)
+      selectionAnchor = id
+    }
+    refreshSelection()
+    return true
+  }
+  function selectionMoveMenu(anchor) {
+    const ids = [...selectedNotes]
+    if (!ids.length) return
+    menu(anchor, [...tree.order,'inbox'].map(book => ['folder', bookPath(book), () => {
+      // A background redraw may have changed which rows are selectable while
+      // the menu was open. Never perform a different selection's move.
+      if (ids.length !== selectedNotes.size || ids.some(id => !selectedNotes.has(id))) {
+        toast(ui('选择已更新，请重试', 'Selection changed. Try again.')); return
+      }
+      if (graph().moveToFolder(ids,book) && !cancelSelection(true)) $('#list .row.current')?.focus({preventScroll: true})
+    }]))
   }
   function choice(label, name, entries, selected) {
     return '<label>' + esc(label) + '<select name="' + name + '">' +
@@ -535,62 +656,127 @@
 
   // Only a drag initiated on one of our note rows is handled here. Native
   // file drops and external text drops continue through the editor.
-  let dragged = '', marked = null
+  let dragged = [], marked = null, dragPoint = null, dragFrame = 0, dragFromList = false, noteDragClick = false
   const clearDrop = () => {
-    if (marked) marked.removeAttribute('data-page-drop-position')
+    if (marked) {
+      marked.removeAttribute('data-page-drop-position')
+      marked.classList.remove('note-drop-target')
+    }
     marked = null
   }
   const dragElement = e => e.target.closest?.('[data-page-drag]')
-  function dropTarget(e) {
-    return e.target.closest?.('[data-page-drop],[data-page-root-drop]')
+  function folderDropTarget(el) {
+    const target = el?.closest?.('#nav .bookrow,#list [data-subfolder]')
+    if (!target) return
+    const book = target.dataset.subfolder || target.querySelector('[data-filter]')?.dataset.filter
+    if (Object.hasOwn(books,book)) return {target, book}
   }
-  function dropPosition(e, target) {
+  function dropPosition(y, target) {
     if (target.hasAttribute('data-page-root-drop')) return {parent: '', before: '', position: 'inside'}
-    const id = target.dataset.pageDrop
-    if (!has(id) || id === dragged) return
-    const rect = target.getBoundingClientRect(), percent = (e.clientY - rect.top) / Math.max(1, rect.height)
+    const id = target.dataset.pageDrop, source = dragged[0]
+    if (!has(id) || id === source) return
+    const rect = target.getBoundingClientRect(), percent = (y - rect.top) / Math.max(1, rect.height)
     const ordered = graph().parent(id) || graph().isCollection(id)
     const position = ordered && percent < .23 ? 'before' : ordered && percent > .77 ? 'after' : 'inside'
     const parent = position === 'inside' ? id : graph().parent(id)
-    if (parent === dragged || graph().ancestors(parent).includes(dragged)) return
-    const adjacent = siblings(parent).filter(k => k !== dragged)
+    if (parent === source || graph().ancestors(parent).includes(source)) return
+    const adjacent = siblings(parent).filter(k => k !== source)
     const index = adjacent.indexOf(id)
     const before = position === 'before' ? id : position === 'after' ? adjacent[index + 1] || '' : ''
     return {parent, before, position}
   }
-  document.addEventListener('dragstart', e => {
-    const el = dragElement(e), id = el?.dataset.pageDrag
-    if (!id || !has(id) || blocked() || !e.dataTransfer) return
-    dragged = id
-    e.dataTransfer.setData('application/x-tipo-page', id)
-    e.dataTransfer.effectAllowed = 'move'
-  })
-  document.addEventListener('dragover', e => {
-    if (!dragged || !graph()) return
-    const target = dropTarget(e), action = target && dropPosition(e, target)
+  function dropAction(el,y) {
+    if (!dragged.length || blocked() || !graph() || dragged.some(id => !has(id))) return
+    const folder = folderDropTarget(el)
+    if (folder) return folder
+    if (dragged.length !== 1) return
+    const target = el?.closest?.('[data-page-drop],[data-page-root-drop]')
+    const action = target && dropPosition(y, target)
+    if (action) return {target, ...action}
+  }
+  function markDrop(action) {
     clearDrop()
     if (!action) return
+    marked = action.target
+    if (action.book) marked.classList.add('note-drop-target')
+    else marked.dataset.pageDropPosition = action.position
+  }
+  function scrollNoteDrag() {
+    dragFrame = 0
+    if (!dragged.length || !dragPoint) return
+    const {x,y} = dragPoint, pane = document.elementFromPoint(x,y)?.closest('#nav,#list')
+    if (!pane) return
+    const rect = pane.getBoundingClientRect(), edge = Math.min(45,rect.height / 3)
+    const amount = y < rect.top + edge ? -Math.ceil((rect.top + edge - y) / 4) :
+      y > rect.bottom - edge ? Math.ceil((y - rect.bottom + edge) / 4) : 0
+    if (!amount) return
+    const previous = pane.scrollTop
+    pane.scrollTop += amount
+    if (pane.scrollTop === previous) return
+    markDrop(dropAction(document.elementFromPoint(x,y),y))
+    dragFrame = requestAnimationFrame(scrollNoteDrag)
+  }
+  function endNoteDrag() {
+    dragged = []
+    dragFromList = false
+    dragPoint = null
+    cancelAnimationFrame(dragFrame)
+    dragFrame = 0
+    clearDrop()
+  }
+  document.addEventListener('dragstart', e => {
+    endNoteDrag()
+    const el = dragElement(e), id = el?.dataset.pageDrag
+    if (!id || !has(id) || !e.dataTransfer) return
+    if (blocked()) { e.preventDefault(); return }
+    dragFromList = el.matches('#list .row[data-id]')
+    dragged = dragFromList && selectedNotes.has(id) ? [...selectedNotes] : [id]
+    noteDragClick = true
+    e.dataTransfer.setData('application/x-tipo-page', id)
+    e.dataTransfer.effectAllowed = 'move'
+    closeMenu()
+  })
+  // Capture internal page drags so a drop on the editor cannot be treated
+  // as pasted text. File and folder drags use their existing handlers.
+  document.addEventListener('dragover', e => {
+    if (!dragged.length) return
+    const action = dropAction(e.target,e.clientY)
     e.preventDefault()
     e.stopPropagation()
-    e.dataTransfer.dropEffect = 'move'
-    target.dataset.pageDropPosition = action.position
-    marked = target
+    if (e.dataTransfer) e.dataTransfer.dropEffect = action ? 'move' : 'none'
+    markDrop(action)
+    dragPoint = {x: e.clientX,y: e.clientY}
+    if (!dragFrame) dragFrame = requestAnimationFrame(scrollNoteDrag)
+  }, true)
+  document.addEventListener('dragleave', e => {
+    if (dragged.length && !e.relatedTarget) { clearDrop(); dragPoint = null }
   })
   document.addEventListener('drop', e => {
-    if (!dragged || !graph()) return
-    const target = dropTarget(e), action = target && dropPosition(e, target)
-    clearDrop()
-    if (action) {
-      e.preventDefault()
-      e.stopPropagation()
-      const id = dragged
-      dragged = ''
-      if (graph().move(id, action.parent, action.before)) {
-        if (action.parent) unfold(action.parent)
-        drawNav()
-      } else toast(ui('移动未完成，请重试', 'Could not move page. Try again.'))
+    if (!dragged.length) return
+    e.preventDefault()
+    e.stopPropagation()
+    const action = dropAction(e.target,e.clientY), ids = dragged
+    endNoteDrag()
+    if (!action) return
+    if (action.book) {
+      if (graph().moveToFolder(ids,action.book)) cancelSelection()
+    } else if (graph().move(ids[0], action.parent, action.before)) {
+      if (action.parent) unfold(action.parent)
+      drawNav()
+      cancelSelection()
+    } else toast(ui('移动未完成，请重试', 'Could not move page. Try again.'))
+  }, true)
+  document.addEventListener('dragend', endNoteDrag)
+  document.addEventListener('pointerdown', () => {
+    if (dragged.length) endNoteDrag()
+    noteDragClick = false
+  }, true)
+  document.addEventListener('click', e => {
+    if (noteDragClick && e.detail && e.target.closest?.('#list,#nav,.page-subpage-list')) {
+      e.preventDefault(); e.stopImmediatePropagation()
     }
-  })
-  document.addEventListener('dragend', () => { dragged = ''; clearDrop() })
-  window.notePages = {drawNav, drawList, renderEditor, renderReader, readerKey, menuItems, createItems}
+    noteDragClick = false
+  }, true)
+  window.notePages = {drawNav, drawList, renderEditor, renderReader, readerKey, menuItems, createItems,
+    selectMenuItem, handleListClick, cancelSelection}
 })()

@@ -22,6 +22,16 @@
 [data-page-drop-position=before]::before,[data-page-drop-position=after]::after{content:"";position:absolute;height:2px;border-radius:2px;left:0;right:0;background:var(--focus);pointer-events:none;z-index:2}
 [data-page-drop-position=before]::before{top:0}
 [data-page-drop-position=after]::after{bottom:0}
+/* Selection is separate from the row representing the open note. */
+.note-selection{display:flex;flex:none;align-items:center;justify-content:flex-end;gap:5px 7px;flex-wrap:wrap;margin:0 10px 5px;padding:6px 7px;border:1px solid var(--line);border-radius:8px;background:var(--side);font-size:12px}
+.note-selection-count{flex:1;min-width:max-content;color:var(--muted);font-variant-numeric:tabular-nums}
+.note-selection button{gap:4px;padding:4px 7px;min-height:30px;border-radius:6px;border:1px solid var(--border);color:var(--ink2)}
+.note-selection button:disabled{opacity:.45;cursor:default}
+.note-selection button:not(:disabled):hover,.note-selection button[aria-expanded=true]{background:var(--active)}
+.note-selection button svg{width:15px;height:15px}
+#list .row[aria-pressed=true]{background:var(--active);background:color-mix(in srgb,var(--link) 17%,var(--list));border-color:var(--link);box-shadow:inset 3px 0 var(--link)}
+#nav .bookrow.note-drop-target,#list [data-subfolder].note-drop-target{outline:2px solid var(--link);outline-offset:-2px;border-radius:7px;background:var(--hover);background:color-mix(in srgb,var(--link) 18%,var(--list))}
+@media (hover:none),(pointer:coarse){.note-selection button{min-height:38px}}
 .page-heading{display:flex;flex-direction:column;gap:12px;margin:0 0 14px;width:100%;min-width:0}
 .page-heading-line{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;min-width:0}
 .page-crumbs{display:flex;flex-wrap:wrap;align-items:center;gap:2px;min-width:0;flex:1;overflow:visible}

@@ -1,4 +1,4 @@
-# Tipo Notes Local 1.6.3
+# Tipo Notes Local 1.6.4
 
 [简体中文](README.md) · [Get the latest release](https://github.com/tipo0407/tipo-notes-local/releases/latest)
 
@@ -7,6 +7,10 @@
 **Your notes stay on your computer.** Open the same encrypted library in the Mac app and your browser. A minimal interface includes Markdown formatting, search, tags and image annotation. No registration or hosted service required.
 
 Organize notes with folders and tags. Switch between compact titles and rich previews, search text, highlight a selection, annotate inline images and adjust each pane’s font size. Import Markdown files or format selected Markdown source as note content.
+
+## Move notes
+
+Open a folder to see its immediate subfolders above its own notes. Click one to open it. Drag notes onto a sidebar folder or a subfolder in the list. Select individual notes with Command-click (Ctrl-click on Windows or Linux), or a range with Shift-click. Drag any selected note to move the group. On touchscreens, choose Select notes from a note’s ellipsis menu, pick notes and choose a destination. Moving a page includes its descendants. Moving a subpage on its own separates it from its parent. Use Undo in the confirmation to reverse a move.
 
 ## Arrange folders
 

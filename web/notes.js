@@ -465,6 +465,9 @@ function drawView(){
   button.innerHTML=icon(compact?'summaryView':'compactView')
   button.setAttribute('aria-label',label);button.title=label
 }
+function folderListChildren(){
+  return !query&&Object.hasOwn(books,filter)?tree.children.get(filter)||[]:[]
+}
 function drawList(rows=visible()){
   const active=document.activeElement
   const focused=active?.closest('#list .noterow')&&(active.dataset.id||active.dataset.noteMenu)
@@ -473,6 +476,17 @@ function drawList(rows=visible()){
   const compact=view==='compact'
   drawView()
   let group='',html=''
+  const childFolders=folderListChildren(),parentFolder=!query?tree.parent.get(filter):'',directCounts=new Map()
+  if(childFolders.length||parentFolder){
+    for(const {n} of notes)if(!n.trash&&showsNote(n)){
+      const key=keyFor(n);directCounts.set(key,(directCounts.get(key)||0)+1)
+    }
+    if(parentFolder)html+='<button class="folder-back" data-filter="'+esc(parentFolder)+'" aria-label="'+ui('返回上一级文件夹','Back to parent folder')+'">'+icon('back')+'<span class="ellipsis">'+esc(books[parentFolder])+'</span></button>'
+    for(const folderId of childFolders){
+      const count=directCounts.get(folderId)||0
+      html+='<button class="subfolder-entry" data-subfolder="'+esc(folderId)+'" data-filter="'+esc(folderId)+'"><span class="subfolder-icon">'+icon('folder')+'</span><span class="ellipsis">'+esc(books[folderId])+'</span><small>'+count+'</small><span class="subfolder-arrow" aria-hidden="true">›</span></button>'
+    }
+  }
   for (const {id,n,pageDepth,hasChildren,lastChild,groupPinned,branchDepths} of rows) {
     const grouped=pageDepth!==undefined,pinned=groupPinned??n.pin
     if(!compact&&!pageDepth){
@@ -503,7 +517,7 @@ function drawList(rows=visible()){
     if(pageDepth)html+='<span class="page-branch" aria-hidden="true">'+branchDepths.map(d=>'<i style="--ancestor-depth:'+d+'"></i>').join('')+'</span>'
     html+='<button class="icon extra" data-note-menu="'+esc(id)+ui('" title="更多操作" aria-label="更多操作" aria-haspopup="menu">',"\" title=\"More actions\" aria-label=\"More actions\" aria-haspopup=\"menu\">")+icon('more')+'</button></div>'
   }
-  if(!html)html='<div class="empty">'+icon(query?'search':'note')+(query?ui('没有找到匹配的笔记',"No matching notes found"):ui('这里还没有笔记',"No notes yet"))+'</div>'
+  if(!rows.length&&!childFolders.length)html+='<div class="empty">'+icon(query?'search':'note')+(query?ui('没有找到匹配的笔记',"No matching notes found"):ui('这里还没有笔记',"No notes yet"))+'</div>'
   if(!compact&&filter==='inbox'&&!query)html=ui('<p class="inbox-hint">没有指定文件夹的笔记会保存在这里。</p>',"<p class=\"inbox-hint\">Notes without an assigned folder are kept here.</p>")+html
   $('#list').innerHTML=html
   window.notePages?.drawList()
@@ -657,7 +671,8 @@ function refreshEditor(force){
   if(!n){
     releaseFiles();drawFiles(null);loaded=null;editor.replaceChildren();titleField.value='';selection=null
     resetFormatTools()
-    $('#none').innerHTML=icon(query?'search':filter==='inbox'?'folder':filters[filter]?.[1]||'book')+'<h2>'+(query?ui('没有匹配的笔记',"No matching notes"):ui('这里还没有笔记',"No notes yet"))+'</h2>'+
+    const childFolders=folderListChildren()
+    $('#none').innerHTML=icon(query?'search':filter==='inbox'?'folder':filters[filter]?.[1]||'book')+'<h2>'+(query?ui('没有匹配的笔记',"No matching notes"):childFolders.length?ui('选择一个子文件夹，或在此新建笔记','Choose a subfolder or create a note here'):ui('这里还没有笔记',"No notes yet"))+'</h2>'+
       (query?ui('<button class="secondary" data-do="clear">清除搜索</button>',"<button class=\"secondary\" data-do=\"clear\">Clear search</button>"):filter!=='trash'?ui('<button class="primary" data-do="new">新建笔记</button>',"<button class=\"primary\" data-do=\"new\">New Note</button>"):'')
     window.noteReader?.sync(null)
     return
@@ -701,6 +716,8 @@ function openNote(id,focus=false) {
 }
 function navigate(f) {
   if(composing||unsaved||updateLocked)return
+  window.notePages?.cancelSelection()
+  if(tree?.parent.has(f))reveal(f)
   flushEdits();filter=f;query='';$('#search').value=''
   layout.classList.remove('drawer','detail','focus');current=''
   draw(true);$('#list').scrollTop=0
@@ -2539,7 +2556,9 @@ function noteMenu(anchor,target,point){
     menu(anchor,[['undo',ui('恢复',"Restore"),()=>restoreNote(target)],['clock',ui('笔记详情',"Note details"),()=>noteDetails(target)],null,['trash',ui('永久删除',"Delete permanently"),()=>purgeNote(target),'danger']],point)
     return
   }
+  const select=window.notePages?.selectMenuItem(anchor,target)
   menu(anchor,[['folder',ui('移到文件夹',"Move to folder"),()=>moveNoteMenu(anchor,target,point)],
+    ...(select?[select]:[]),
     ['pin',n.pin?ui('取消置顶',"Unpin"):ui('置顶笔记',"Pin note"),()=>toggleNote(target,'pin',!n.pin)],
     ['star',n.star?ui('取消星标',"Unstar"):ui('添加星标',"Star"),()=>toggleNote(target,'star',!n.star)],null,
     ['tag',ui('编辑标签',"Edit tags"),()=>editNoteTags(target)],['copy',ui('创建副本',"Create copy"),()=>copyNote(target)],
@@ -2694,7 +2713,7 @@ document.addEventListener('click',e=>{
   if(unsaved){toast(ui('笔记过大，请先减少内容',"Note too large. Reduce its content first."));return}
   if(b.dataset.noteMenu)noteMenu(b,b.dataset.noteMenu)
   else if(b.dataset.filter)navigate(b.dataset.filter)
-  else if(b.dataset.id)openNote(b.dataset.id)
+  else if(b.dataset.id){if(!window.notePages?.handleListClick(e,b))openNote(b.dataset.id)}
   else act(b.dataset.do,b)
 })
 function openContext(target,point){
@@ -2746,6 +2765,7 @@ selectionToolbar.onmousedown=e=>e.preventDefault()
 $('#listPane header [data-do="view"]').onmousedown=e=>e.preventDefault()
 $('#search').oninput=e=>{
   if(!lib.ready||updateLocked||unsaved||composing){if(!composing)e.target.value=query;return}
+  window.notePages?.cancelSelection()
   flushEdits();query=e.target.value.toLowerCase().trim()
   if(query&&filter!=='trash')filter='all'
   current='';draw(true);$('#list').scrollTop=0
@@ -2914,6 +2934,7 @@ document.addEventListener('keydown',e=>{
     e.preventDefault();return
   }
   if(e.key==='Escape'){
+    if(window.notePages?.cancelSelection(true)){e.preventDefault();return}
     if(!selectionToolbar.hidden){e.preventDefault();restoreEditorSelection();dismissSelectionToolbar();return}
     if(unsaved){e.preventDefault();return}
     layout.classList.remove('drawer','focus')

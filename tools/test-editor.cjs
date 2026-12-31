@@ -259,6 +259,16 @@ async function main() {
     await page.locator('#search').fill('Synthetic grandchild note')
     assert.deepEqual(await page.locator('#list .row[data-id] .heading').allTextContents(), ['Synthetic grandchild note'])
 
+    // Direct note movement into a child folder is reversible and keeps the note intact.
+    await page.locator('#search').fill('')
+    await folder('Synthetic direct parent').locator('[data-filter]').click()
+    const directNote = page.locator('#list .row[data-id]').filter({ hasText: 'Synthetic parent note' })
+    await directNote.dragTo(page.locator('#nav .bookrow.folder').filter({ hasText: 'Synthetic direct child' }))
+    await directNote.waitFor({ state: 'detached' })
+    await page.locator('#toast button').waitFor({ state: 'visible' })
+    await page.locator('#toast button').click()
+    await page.locator('#list .row[data-id]').filter({ hasText: 'Synthetic parent note' }).waitFor({ state: 'visible' })
+
     // Folder sibling order can be changed from the touch friendly more menu.
     await createFolder(page, 'Synthetic menu A')
     await createFolder(page, 'Synthetic menu B')

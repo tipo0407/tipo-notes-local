@@ -162,6 +162,99 @@ window.pageGraph = (() => {
     if(!docs.has(id))return changeNote(id,{book})
     return relocate(id,'','',book)
   }
+  const activeNote = id => {
+    const n=lib.get(id)
+    return n?.kind==='note' && !n.trash && !n.demo ? n : null
+  }
+  const validFolder = id => typeof id==='string' && Object.hasOwn(books,id) && get(id)?.kind==='book'
+  const locationOf = n => ({book:n.book,parentPageId:n.parentPageId,sortOrder:n.sortOrder})
+  const sameLocation = (a,b) => !!a && !!b && Object.keys(b).every(k=>Object.is(a[k],b[k]))
+  function withLocation(n,position) {
+    const next={...n}
+    for(const [k,value] of Object.entries(position)){
+      if(value===undefined)delete next[k]
+      else next[k]=value
+    }
+    return next
+  }
+  const moveReady = () => noteImportReady() && !window.noteReader?.busy()
+  // Validate the entire move before updating any record. Use live records for
+  // content and location checks because a sync may arrive while a menu is open.
+  function moveToFolder(ids,book) {
+    const changed=()=>toast(ui('笔记或文件夹已更新，请重试','Notes or folders changed. Try again.'))
+    if(!moveReady()){
+      toast(ui('请先完成当前操作','Finish the current operation first'))
+      return false
+    }
+    if(!Array.isArray(ids)||!ids.length||!validFolder(book)){changed();return false}
+    const selected=new Set(ids), visibleIds=new Set(visible().map(row=>row.id))
+    for(const id of selected){
+      const latest=activeNote(id)
+      if(!visibleIds.has(id)||!latest||!docs.has(id)||!sameLocation(latest,locationOf(docs.get(id)))){
+        changed();return false
+      }
+    }
+    const moving=new Set([...selected].filter(id=>keyFor(activeNote(id))!==book))
+    const tops=[...moving].filter(id=>{
+      for(let p=parent(id);p;p=parent(p))if(moving.has(p))return false
+      return true
+    })
+    const records=new Map()
+    for(const top of tops){
+      for(const id of walk(top)){
+        const n=activeNote(id)
+        if(!n||!sameLocation(n,locationOf(docs.get(id)))){changed();return false}
+        const before=locationOf(n),after={...before,book}
+        if(id===top)after.parentPageId=undefined
+        records.set(id,{before,after,source:keyFor(n)})
+      }
+    }
+    if(!records.size)return false
+    // A child created or reparented since the projection was last indexed
+    // would be left behind. Refuse the operation until the list is refreshed.
+    function intact(which) {
+      for(const [id,{[which]:position}] of records)
+        if(!sameLocation(activeNote(id),position))return false
+      for(const id of lib.keys()){
+        const n=activeNote(id)
+        if(n && records.has(n.parentPageId) && !records.has(id))return false
+      }
+      return true
+    }
+    if(!intact('before')){changed();return false}
+    function apply(which){
+      for(const [id,{[which]:position}] of records){
+        const n=activeNote(id)
+        if(!sameLocation(n,position))lib.save(id,withLocation(n,position))
+      }
+      draw()
+    }
+    function undo(){
+      if(!moveReady()||!intact('after')||!validFolder(book)){
+        toast(ui('笔记位置已发生变化，无法撤销','Note locations changed. Unable to undo.'));return
+      }
+      for(const [id,{before,source}] of records){
+        if(!validFolder(source)){changed();return}
+        const p=before.parentPageId
+        if(p&&!records.has(p)){
+          const oldParent=activeNote(p)
+          if(!oldParent||keyFor(oldParent)!==source){changed();return}
+          // Restoring a former parent must not introduce a cycle, even if the
+          // former parent has been moved since the original operation.
+          const seen=new Set([id])
+          for(let k=p;k; k=activeNote(k)?.parentPageId){
+            if(seen.has(k)||records.has(k)){changed();return}
+            seen.add(k)
+          }
+        }
+      }
+      apply('before')
+      toast(ui('已撤销移动','Move undone'))
+    }
+    apply('after')
+    toast(ui('已移动 '+records.size+' 篇笔记','Moved '+records.size+' note'+(records.size===1?'':'s')),undo)
+    return true
+  }
   function copySource(n) {
     const copy={...n}
     // A manual copy is an independent page, never a target of import undo.
@@ -301,7 +394,7 @@ window.pageGraph = (() => {
     }
   }
   return {index,parent,children,roots,projectList,ancestors,walk,root,isCollection,year,style,open,
-    context,label,appendOrder,move:relocate,moveFolder,copySource,link,copyLink,start,follow,
+    context,label,appendOrder,move:relocate,moveFolder,moveToFolder,copySource,link,copyLink,start,follow,
     snapshot,backup,prepareRestore,restore}
 })()
 
