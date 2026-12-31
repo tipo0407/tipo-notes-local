@@ -1,4 +1,4 @@
-# Tipo Notes Local 1.6.5
+# Tipo Notes Local 1.6.6
 
 [简体中文](README.md) · [Get the latest release](https://github.com/tipo0407/tipo-notes-local/releases/latest)
 
@@ -12,7 +12,9 @@ Organize notes with folders and tags. Switch between compact titles and rich pre
 
 Drag a note to the top or bottom edge of another note in the middle column. Release when the line appears to switch to manual order. Use Command-click (Ctrl-click on Windows and Linux) or Shift-click to select multiple notes, then drag any of them. They keep their relative order. Subpages travel with their parent and pinned notes stay in a separate group. You can also choose Move up or Move down from a note’s ellipsis menu. Choose Undo to reverse the last move.
 
-Each folder remembers its own order. Sort by date or title at any time and choose Manual order to return. All Notes and Unfiled remember their order on this device.
+Each folder, All Notes, and Unfiled remember separate manual orders. Windows using the same encrypted local library share these orders. Sort by date or title at any time and choose Manual order to return.
+
+After an upgrade, Tipo Notes brings your previous manual order into the local library. If the library already has a different order, choose Use saved device manual order in the original window’s sort menu. Choose Undo to reverse that choice. The local edition does not sync between devices.
 
 ## Move notes
 

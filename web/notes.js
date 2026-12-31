@@ -250,32 +250,54 @@ const keyFor = n => Object.hasOwn(books,n.book)?n.book:'inbox'
 const bookLabel = id=>id==='inbox'?ui('未分类','Unfiled'):books[id]
 const bookPath = id=>id==='inbox'?bookLabel(id):tree.path(id)
 const nameOf = n=> n.title.trim()||ui('无标题笔记',"Untitled Note")
-// A folder's manual order travels with its folder record. All Notes and
-// Unfiled are virtual views, with only opaque IDs stored as device preferences.
+// Folder orders live in folder records. Virtual lists have their own
+// library records so reordering a list never rewrites any of its notes.
 const automaticSorts=['updated','created','name']
 const manualOrderKey=scope=>'note-manual-order:'+scope
 const manualSortKey=scope=>'note-manual-sort:'+scope
+const orderRecoveryKey=scope=>'note-order-recovery:'+scope+':'
 const virtualListScope=scope=>scope==='all'||scope==='inbox'
+const virtualOrderId=scope=>'order:'+scope
 function listScope(){return !query&&(filter==='all'||Object.hasOwn(books,filter))?filter:''}
 function cleanListOrder(value){
-  return Array.isArray(value)?[...new Set(value.filter(id=>typeof id==='string'&&/^(?!b-|inbox$)[\w-]{1,80}$/.test(id)))]:null
+  return Array.isArray(value)?[...new Set(value.filter(id=>typeof id==='string'&&/^(?!b-|inbox$)[\w-]{1,80}$/.test(id)&&!/[^\w-]/.test(id)))]:null
+}
+function sameListOrder(a,b){
+  return a===b||Array.isArray(a)&&Array.isArray(b)&&a.length===b.length&&a.every((id,i)=>id===b[i])
+}
+function validListOrder(value){
+  return value===null||Array.isArray(value)&&sameListOrder(value,cleanListOrder(value))
+}
+function virtualOrderDoc(order){return {kind:'listOrder',noteOrder:order}}
+function isVirtualOrderDoc(row){
+  return row?.kind==='listOrder'&&Object.hasOwn(row,'noteOrder')&&Object.keys(row).length===2&&validListOrder(row.noteOrder)
+}
+function fitsListOrder(order){return new Blob([JSON.stringify(virtualOrderDoc(order))]).size<=1600000}
+function legacyListOrder(scope){
+  try{
+    const value=JSON.parse(localStorage.getItem(manualOrderKey(scope)))
+    return value?.length&&validListOrder(value)&&fitsListOrder(value)?value:null
+  }catch{return null}
 }
 function listOrder(scope){
   if(!scope)return null
-  let value
   if(virtualListScope(scope)){
-    try{value=JSON.parse(localStorage.getItem(manualOrderKey(scope)))}catch{}
-  }else value=get(scope)?.noteOrder
-  return cleanListOrder(value)
+    const row=lib.get(virtualOrderId(scope))
+    if(row===undefined)return legacyListOrder(scope)
+    return isVirtualOrderDoc(row)?row.noteOrder:null
+  }
+  return cleanListOrder(get(scope)?.noteOrder)
 }
 function saveListOrder(scope,order){
   if(!scope)return false
   if(virtualListScope(scope)){
-    try{
-      if(order===null)localStorage.removeItem(manualOrderKey(scope))
-      else localStorage.setItem(manualOrderKey(scope),JSON.stringify(order))
-      return true
-    }catch{toast(ui('无法保存手动排序','Could not save manual order'));return false}
+    const id=virtualOrderId(scope),row=lib.get(id)
+    if((row!==undefined&&!isVirtualOrderDoc(row))||!validListOrder(order)){
+      toast(ui('无法保存手动排序','Could not save manual order'));return false
+    }
+    if(!fitsListOrder(order)){toast(ui('手动排序列表过大','Manual order is too large'));return false}
+    lib.save(id,virtualOrderDoc(order))
+    return true
   }
   const book=get(scope)
   if(book?.kind!=='book')return false
@@ -286,6 +308,98 @@ function saveListOrder(scope,order){
   if(new Blob([JSON.stringify(next)]).size>1600000){toast(ui('手动排序列表过大','Manual order is too large'));return false}
   lib.save(scope,next)
   return true
+}
+// A failed concurrent order edit or a pre-sync device preference can be
+// recovered explicitly. Persist alternatives before allowing a draft to be
+// displaced; store only opaque note IDs (or an explicit reset).
+function readOrderRecovery(scope){
+  try{
+    const prefix=orderRecoveryKey(scope),entries=[]
+    for(let i=0;i<localStorage.length;i++){
+      const key=localStorage.key(i)
+      if(!key?.startsWith(prefix))continue
+      const raw=localStorage.getItem(key)
+      if(raw===null)continue
+      try{
+        const order=JSON.parse(raw)
+        if(validListOrder(order)&&fitsListOrder(order))entries.push({key,order})
+      }catch{}
+    }
+    return entries
+  }catch{return null}
+}
+function retainOrderConflict(scope,order){
+  if(!virtualListScope(scope)||!validListOrder(order)||!fitsListOrder(order))return false
+  const entries=readOrderRecovery(scope)
+  if(!entries)return false
+  if(entries.some(entry=>sameListOrder(entry.order,order)))return true
+  try{
+    // Independent keys prevent two windows preserving different orders
+    // from replacing each other's recovery preference.
+    localStorage.setItem(orderRecoveryKey(scope)+crypto.randomUUID(),JSON.stringify(order))
+    return true
+  }catch{return false}
+}
+function reconcileLegacyOrders(){
+  for(const scope of ['all','inbox']){
+    const id=virtualOrderId(scope),row=lib.get(id),legacy=legacyListOrder(scope)
+    if(row===undefined){
+      if(legacy)lib.save(id,virtualOrderDoc(legacy))
+      continue
+    }
+    if(!isVirtualOrderDoc(row))continue
+    if(legacy){
+      const same=sameListOrder(legacy,row.noteOrder)
+      // Retain the legacy source until the migrated draft has been
+      // acknowledged, or the different device order is safely recoverable.
+      if((same&&!lib.drafts.has(id))||(!same&&retainOrderConflict(scope,legacy))){
+        try{if(sameListOrder(legacy,legacyListOrder(scope)))localStorage.removeItem(manualOrderKey(scope))}catch{}
+      }
+    }
+    if(!lib.drafts.has(id)){
+      for(const entry of readOrderRecovery(scope)||[]){
+        if(sameListOrder(entry.order,row.noteOrder))try{localStorage.removeItem(entry.key)}catch{}
+      }
+    }
+  }
+}
+function availableOrderRecovery(scope){
+  if(!virtualListScope(scope))return []
+  const row=lib.get(virtualOrderId(scope))
+  if(row!==undefined&&!isVirtualOrderDoc(row))return []
+  const candidates=(readOrderRecovery(scope)||[]).map(entry=>entry.order)
+  const legacy=legacyListOrder(scope)
+  if(legacy&&row!==undefined)candidates.push(legacy)
+  const current=listOrder(scope),unique=[]
+  for(const order of candidates){
+    if(!sameListOrder(order,current)&&!unique.some(value=>sameListOrder(value,order)))unique.push(order)
+  }
+  return unique
+}
+function recoverListOrder(scope,order){
+  if(composing||unsaved||listScope()!==scope)return
+  const before=listOrder(scope),override=listSortOverride(scope)
+  if(!availableOrderRecovery(scope).some(value=>sameListOrder(value,order)))return
+  if(!saveListOrder(scope,order))return
+  setListSortOverride(scope,null)
+  drawList()
+  toast(ui('已采用本机保留的排序','Saved device sort applied'),()=>{
+    if(composing||unsaved||listScope()!==scope||!sameListOrder(listOrder(scope),order)||listSortOverride(scope)!==null){
+      toast(ui('笔记顺序已发生变化，无法撤销','Note order changed. Unable to undo.'));return
+    }
+    if(!saveListOrder(scope,before))return
+    setListSortOverride(scope,override)
+    drawList()
+    toast(ui('已撤销排序','Reorder undone'))
+  })
+}
+function orderRecoveryItems(scope){
+  const alternatives=availableOrderRecovery(scope)
+  if(!alternatives.length)return []
+  return [null,...alternatives.map((order,i)=>{
+    const label=order===null?ui('采用本机保留的自动排序','Use saved device automatic sort'):ui('采用本机保留的手动排序','Use saved device manual order')
+    return ['undo',label+(alternatives.length>1?' '+(i+1):''),()=>recoverListOrder(scope,order)]
+  })]
 }
 function listSortOverride(scope){
   const value=scope&&localStorage.getItem(manualSortKey(scope))
@@ -2693,8 +2807,9 @@ function act(action,anchor) {
     case 'type':menu(anchor,[['note',ui('正文',"Body"),()=>format('formatBlock','<div>')],['bold',ui('标题',"Heading"),()=>format('formatBlock','<h2>')],['bold',ui('小标题',"Subheading"),()=>format('formatBlock','<h3>')],['quote',ui('引用',"Quote"),()=>format('formatBlock','<blockquote>')],['code',ui('代码块',"Code block"),()=>format('formatBlock','<pre>')]])
       break
     case 'sort':{
-      const mode=listSort()
-      menu(anchor,[['updated',ui('最近编辑',"Last edited")],['created',ui('创建时间',"Date created")],['name',ui('标题名称',"Title")],...(listScope()?[['manual',ui('手动排序','Manual order')]]:[])].map(([k,s])=>[mode===k?'check':'sort',s,()=>chooseListSort(k)]));break
+      const scope=listScope(),mode=listSort()
+      const items=[['updated',ui('最近编辑',"Last edited")],['created',ui('创建时间',"Date created")],['name',ui('标题名称',"Title")],...(scope?[['manual',ui('手动排序','Manual order')]]:[])].map(([k,s])=>[mode===k?'check':'sort',s,()=>chooseListSort(k)])
+      menu(anchor,[...items,...orderRecoveryItems(scope)]);break
     }
     case 'view':toggleView();break
     case 'search':
@@ -3121,6 +3236,8 @@ window.tipoCommand=(cmd,arg)=>{
   else if(cmd==='backup')backup()
   else act(cmd)
 }
+lib.ordersReady=reconcileLegacyOrders
+lib.orderConflict=retainOrderConflict
 lib.changed=(id,replacement)=>{
   if(id&&current===id){
     current=replacement;filter='all';query=$('#search').value='';localStorage.setItem('last-note',current)

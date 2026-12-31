@@ -191,6 +191,107 @@ func TestStorePersistenceAndConflicts(t *testing.T) {
 	}
 }
 
+func TestStoreListOrder(t *testing.T) {
+	s, dir, key := testStore(t)
+	note := map[string]any{"kind": "note", "html": "sample"}
+	order := map[string]any{"kind": "listOrder", "noteOrder": []string{"n_2", "n-1"}}
+	inbox := map[string]any{"kind": "listOrder", "noteOrder": []string{}}
+	reset := map[string]any{"kind": "listOrder", "noteOrder": nil}
+	testSave(t, s, "n-1", "note", 0, note, 200)
+	if seq := testSave(t, s, "order:all", "all", 0, order, 200); seq != 2 {
+		t.Fatal("unexpected order sequence")
+	}
+	if seq := testSave(t, s, "order:all", "all", 0, order, 200); seq != 2 {
+		t.Fatal("retry advanced order sequence")
+	}
+	testSave(t, s, "order:inbox", "inbox", 0, inbox, 200)
+	if seq := testSave(t, s, "order:all", "reset", 2, reset, 200); seq != 4 {
+		t.Fatal("unexpected reset sequence")
+	}
+	var conflict struct {
+		Current *storeRow `json:"current"`
+	}
+	testCommand(t, s, map[string]any{
+		"action": "save", "id": "order:all", "op": "stale", "base": 2, "doc": order, "mediaVersion": 1,
+	}, 409, &conflict)
+	if conflict.Current == nil || conflict.Current.Seq != 4 || conflict.Current.Op != "reset" {
+		t.Fatal("stale order write did not report current reset")
+	}
+	s, err := openStore(dir, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows, more := testRead(t, s, 0)
+	if more || len(rows) != 3 {
+		t.Fatal("unexpected document count")
+	}
+	for i, want := range []struct {
+		id  string
+		doc map[string]any
+	}{{"n-1", note}, {"order:inbox", inbox}, {"order:all", reset}} {
+		expected, err := json.Marshal(want.doc)
+		if err != nil || rows[i].ID != want.id || !bytes.Equal(rows[i].Doc, expected) {
+			t.Fatalf("unexpected document at position %d", i)
+		}
+	}
+	delta, more := testRead(t, s, 3)
+	if more || len(delta) != 1 || delta[0].Seq != 4 || delta[0].ID != "order:all" {
+		t.Fatal("incremental reset was not restored")
+	}
+	if seq := testSave(t, s, "order:all", "all", 0, order, 200); seq != 2 {
+		t.Fatal("old order acknowledgement was not preserved")
+	}
+}
+
+func TestStoreListOrderValidation(t *testing.T) {
+	s, _, _ := testStore(t)
+	order := func(ids any) map[string]any {
+		return map[string]any{"kind": "listOrder", "noteOrder": ids}
+	}
+	for _, id := range []string{"order:other", "order:all:extra", "n1", "b-folder", "inbox"} {
+		testSave(t, s, id, "test", 0, order([]string{"n1"}), 400)
+	}
+	for _, id := range []string{"order:all", "order:inbox"} {
+		for _, invalid := range []any{
+			nil, map[string]any{"kind": "note"}, map[string]any{"kind": "book"},
+			map[string]any{"kind": "listOrder"},
+			map[string]any{"kind": "listOrder", "noteOrder": []string{"n1"}, "html": "<p>injection</p>"},
+			map[string]any{"kind": "listOrder", "noteOrder": []string{"n1"}, "files": []any{}},
+			order("n1"), order(map[string]bool{"n1": true}), order([]any{nil}), order([]int{1}),
+			order([]string{"n1", "n1"}), order([]string{"b-folder"}), order([]string{"inbox"}),
+			order([]string{"order:all"}), order([]string{"n1\n"}), order([]string{"笔记"}),
+			order([]string{""}), order([]string{strings.Repeat("x", 81)}),
+			order([]string{"<script>"}), order([]string{"__proto__", "__proto__"}),
+		} {
+			testSave(t, s, id, "test", 0, invalid, 400)
+		}
+	}
+	rows, more := testRead(t, s, 0)
+	if more || len(rows) != 0 {
+		t.Fatal("invalid order created documents")
+	}
+}
+
+func TestStoreListOrderPreservesLegacyID(t *testing.T) {
+	s, dir, key := testStore(t)
+	legacy := storeRecord{storeRow: storeRow{
+		ID: "order:all", Op: "legacy", Seq: 1, Doc: json.RawMessage(`{"kind":"note","html":"sample"}`),
+	}}
+	if err := s.writeRecord(legacy); err != nil {
+		t.Fatal(err)
+	}
+	s, err := openStore(dir, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reset := map[string]any{"kind": "listOrder", "noteOrder": nil}
+	testSave(t, s, "order:all", "order", 1, reset, 400)
+	rows, more := testRead(t, s, 0)
+	if more || len(rows) != 1 || !reflect.DeepEqual(rows[0], legacy.storeRow) {
+		t.Fatal("legacy document was overwritten")
+	}
+}
+
 func TestStorePaginationAndLargeBody(t *testing.T) {
 	s, _, _ := testStore(t)
 	large := map[string]any{"kind": "note", "html": strings.Repeat("x", storePageBytes+1)}

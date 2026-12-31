@@ -1,5 +1,9 @@
 // All document changes remain in memory until acknowledged by the local library.
 // The read cursor advances only with server pages.
+function orderScope(id) { return id === 'order:all' ? 'all' : id === 'order:inbox' ? 'inbox' : null }
+function sameOrder(a,b) {
+  return a?.kind === 'listOrder' && b?.kind === 'listOrder' && JSON.stringify(a.noteOrder) === JSON.stringify(b.noteOrder)
+}
 class Library {
   files = new FileVault(this)
   docs = new Map()
@@ -118,11 +122,21 @@ class Library {
     if (row) this.remember(row)
     if (!latest) return
     if (result.conflict) {
-      const acknowledged = row && (row.op === op || JSON.stringify(row.doc) === JSON.stringify(doc))
+      const acknowledged = row && (row.op === op || (orderScope(id) ? sameOrder(row.doc,doc) : JSON.stringify(row.doc) === JSON.stringify(doc)))
       if (!acknowledged) {
         if (row && this.attempted.get(id)?.has(row.op)) {
           latest.base = row.seq
           this.attempted.delete(id)
+          return
+        }
+        if (orderScope(id)) {
+          // A collection preference cannot become a conflict-copy document.
+          if (!row || (!sameOrder(latest.doc,row.doc) &&
+              this.orderConflict?.(orderScope(id),latest.doc?.noteOrder ?? null) !== true)) throw Error('保存失败')
+          this.drafts.delete(id)
+          this.attempted.delete(id)
+          this.changed()
+          this.channel?.postMessage('update')
           return
         }
         this.fork(latest)
@@ -131,7 +145,10 @@ class Library {
       if(doc) this.versions.set(doc, row.seq)
     }
     this.attempted.delete(id)
-    if (latest.op === op) this.drafts.delete(id)
+    if (latest.op === op) {
+      this.drafts.delete(id)
+      if (orderScope(id) && !sameOrder(doc,this.docs.get(id)?.doc)) this.changed()
+    }
     else latest.base = row.seq
     this.channel?.postMessage('update')
   }
@@ -145,7 +162,7 @@ class Library {
       let more
       do {
         const page = await this.rpc({action:'read', since:this.since})
-        if (!Array.isArray(page.changes)) throw Error('保存失败')
+        if (!Array.isArray(page.changes) || typeof page.more !== 'boolean') throw Error('保存失败')
         more = page.more
         if (!page.changes.length) {
           if (more) throw Error('保存失败')
@@ -163,6 +180,7 @@ class Library {
         this.ready = true
         this.changed()
       }
+      this.ordersReady?.()
       this.online = true
       this.last = Date.now()
       this.setStatus(this.drafts.size ? '等待保存' : '已保存')

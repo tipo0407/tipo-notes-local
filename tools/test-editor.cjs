@@ -320,6 +320,67 @@ async function main() {
     await waitUntilSaved(page)
     assert.deepEqual((await syntheticFolderOrder(page)).filter(title => title.startsWith('Synthetic menu')), ['Synthetic menu A', 'Synthetic menu C', 'Synthetic menu B'])
 
+    // Virtual list order is stored in the encrypted library. Reorder only
+    // disposable synthetic notes so it cannot disturb earlier fixtures.
+    const virtualOrders = await page.evaluate(async () => {
+      const legacyKeys = ['note-manual-order:all', 'note-manual-order:inbox']
+      for (const key of legacyKeys) localStorage.removeItem(key)
+      const stamp = Date.now()
+      const fixtures = Object.fromEntries(['all', 'inbox'].map(scope => [scope, [crypto.randomUUID(), crypto.randomUUID()]]))
+      for (const [scope, ids] of Object.entries(fixtures)) {
+        for (const [index, id] of ids.entries()) {
+          lib.save(id, {...blank('inbox'), title:`Synthetic virtual order ${scope} ${index + 1}`, created:stamp, updated:stamp})
+        }
+      }
+      if (!await lib.flush()) throw new Error('Could not save virtual order fixtures')
+      const results = {}
+      for (const scope of ['all', 'inbox']) {
+        navigate(scope)
+        draw()
+        const ids = [...document.querySelectorAll('#list .row[data-id]')].map(row => row.dataset.id)
+        const fixtureIds = fixtures[scope]
+        if (!fixtureIds.every(id => ids.includes(id))) throw new Error(`Virtual order fixtures missing from ${scope}`)
+        const [moving, target] = [...fixtureIds].sort((a, b) => ids.indexOf(a) - ids.indexOf(b))
+        if (!pageGraph.reorderList([moving], target, true)) throw new Error(`Could not reorder ${scope}`)
+        if (!await lib.flush()) throw new Error(`Could not save ${scope} order`)
+        const record = lib.get(`order:${scope}`)
+        if (record?.kind !== 'listOrder') throw new Error(`Missing encrypted ${scope} order record`)
+        const targetIndex = record.noteOrder?.indexOf(target) ?? -1
+        if (targetIndex < 0 || record.noteOrder?.[targetIndex + 1] !== moving) throw new Error(`Unexpected ${scope} order`)
+        if (legacyKeys.some(key => localStorage.getItem(key) !== null)) throw new Error(`Legacy ${scope} order key was written`)
+        results[scope] = { ids, noteOrder: record.noteOrder, fixtureIds }
+      }
+      return results
+    })
+    assert.ok(virtualOrders.all.noteOrder.length >= 2)
+    assert.ok(virtualOrders.inbox.noteOrder.length >= 2)
+    await page.reload()
+    await page.locator('#gatePassword').fill(setupPassword)
+    await page.locator('#gateSubmit').click()
+    await page.locator('#gate').waitFor({state:'hidden'})
+    await waitUntilSaved(page)
+    const reloadedOrders = await page.evaluate(() => {
+      const result = {}
+      for (const scope of ['all', 'inbox']) {
+        navigate(scope)
+        draw()
+        const record = lib.get(`order:${scope}`)
+        if (record?.kind !== 'listOrder') throw new Error(`Missing reloaded ${scope} order`)
+        result[scope] = {
+          record,
+          visibleIds: [...document.querySelectorAll('#list .row[data-id]')].map(row => row.dataset.id),
+          legacyPresent: localStorage.getItem(`note-manual-order:${scope}`) !== null
+        }
+      }
+      return result
+    })
+    for (const scope of ['all', 'inbox']) {
+      assert.deepEqual(reloadedOrders[scope].record.noteOrder, virtualOrders[scope].noteOrder)
+      assert.deepEqual([...reloadedOrders[scope].visibleIds].sort(), [...virtualOrders[scope].ids].sort(), `${scope} reload should preserve the existing visible notes`)
+      assert.ok(virtualOrders[scope].fixtureIds.every(id => reloadedOrders[scope].visibleIds.includes(id)), `${scope} reload should retain its synthetic fixtures`)
+      assert.equal(reloadedOrders[scope].legacyPresent, false, `${scope} should not use legacy localStorage`)
+    }
+
     process.stdout.write('Synthetic editor smoke test passed.\n')
   } finally {
     if (browser) await browser.close().catch(() => {})

@@ -346,12 +346,45 @@ func (s *Store) readChanges(since int64) (int, any) {
 	return 200, result
 }
 
+func storeListOrderID(id string) bool {
+	return id == "order:all" || id == "order:inbox"
+}
+
+func storeValidListOrder(doc json.RawMessage) bool {
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(doc, &fields) != nil || len(fields) != 2 {
+		return false
+	}
+	var kind string
+	if json.Unmarshal(fields["kind"], &kind) != nil || kind != "listOrder" {
+		return false
+	}
+	var ids []string
+	if json.Unmarshal(fields["noteOrder"], &ids) != nil {
+		return false
+	}
+	seen := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		if len(id) == 0 || len(id) > 80 || id == "inbox" || strings.HasPrefix(id, "b-") ||
+			strings.Trim(id, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-") != "" ||
+			seen[id] {
+			return false
+		}
+		seen[id] = true
+	}
+	return true
+}
+
 func (s *Store) save(c storeCommand) (int, any) {
 	if c.MediaVersion != 1 {
 		return storeStatus(426)
 	}
 	if !storeValidToken(c.ID) || !storeValidToken(c.Op) || c.Base == nil ||
 		!storeValidSeq(*c.Base) || len(c.Doc) == 0 {
+		return storeStatus(400)
+	}
+	listOrder := storeListOrderID(c.ID)
+	if listOrder && !storeValidListOrder(c.Doc) {
 		return storeStatus(400)
 	}
 	type ack struct {
@@ -367,6 +400,11 @@ func (s *Store) save(c storeCommand) (int, any) {
 			return storeStatus(500)
 		}
 		previous = &row
+		// Older local stores allowed arbitrary document IDs. Never overwrite a
+		// preexisting document that happens to use a newly reserved ID.
+		if listOrder && !storeValidListOrder(row.Doc) {
+			return storeStatus(400)
+		}
 		if row.Op == c.Op {
 			return 200, ack{row.Seq}
 		}
@@ -385,8 +423,10 @@ func (s *Store) save(c storeCommand) (int, any) {
 			Current *storeRow `json:"current"`
 		}{current}
 	}
-	if code := s.validateDoc(c.Doc); code != 200 {
-		return storeStatus(code)
+	if !listOrder {
+		if code := s.validateDoc(c.Doc); code != 200 {
+			return storeStatus(code)
+		}
 	}
 	if s.seq >= storeMaxSequence {
 		return storeStatus(507)
