@@ -85,6 +85,10 @@ async function createNoteInFolder(page, folderName, title) {
   await waitUntilSaved(page)
 }
 
+async function syntheticFolderOrder(page) {
+  return page.locator('#nav .bookrow.folder').evaluateAll(rows => rows.map(row => row.getAttribute('title')))
+}
+
 async function main() {
   const executable = process.argv[2]
   if (!executable) fail('Pass the built executable as the first argument')
@@ -254,6 +258,36 @@ async function main() {
     await folder('Synthetic direct parent').locator('[data-filter]').click()
     await page.locator('#search').fill('Synthetic grandchild note')
     assert.deepEqual(await page.locator('#list .row[data-id] .heading').allTextContents(), ['Synthetic grandchild note'])
+
+    // Folder sibling order can be changed from the touch friendly more menu.
+    await createFolder(page, 'Synthetic menu A')
+    await createFolder(page, 'Synthetic menu B')
+    await createFolder(page, 'Synthetic menu C')
+    await page.setViewportSize({ width: 390, height: 844 })
+    const menuFolder = name => page.locator('#nav .bookrow.folder').filter({ hasText: name })
+    const ensureSidebar = async () => {
+      if (!await page.locator('#sidebar').isVisible()) await page.locator('#listPane [data-do="sidebar"]').click()
+      await page.locator('#sidebar').waitFor({ state: 'visible' })
+    }
+    await ensureSidebar()
+    await menuFolder('Synthetic menu B').locator('.extra').click()
+    await page.locator('#menu [role="menuitem"]').getByText('上移', { exact: true }).click()
+    assert.deepEqual((await syntheticFolderOrder(page)).filter(title => title.startsWith('Synthetic menu')), ['Synthetic menu B', 'Synthetic menu A', 'Synthetic menu C'])
+    await ensureSidebar()
+    await menuFolder('Synthetic menu B').locator('.extra').click()
+    await page.locator('#menu [role="menuitem"]').getByText('下移', { exact: true }).click()
+    assert.deepEqual((await syntheticFolderOrder(page)).filter(title => title.startsWith('Synthetic menu')), ['Synthetic menu A', 'Synthetic menu B', 'Synthetic menu C'])
+    await ensureSidebar()
+    await menuFolder('Synthetic menu B').locator('.extra').click()
+    await page.locator('#menu [role="menuitem"]').getByText('下移', { exact: true }).click()
+    assert.deepEqual((await syntheticFolderOrder(page)).filter(title => title.startsWith('Synthetic menu')), ['Synthetic menu A', 'Synthetic menu C', 'Synthetic menu B'])
+    await waitUntilSaved(page)
+    await page.reload()
+    await page.locator('#gatePassword').fill(setupPassword)
+    await page.locator('#gateSubmit').click()
+    await page.locator('#gate').waitFor({state:'hidden'})
+    await waitUntilSaved(page)
+    assert.deepEqual((await syntheticFolderOrder(page)).filter(title => title.startsWith('Synthetic menu')), ['Synthetic menu A', 'Synthetic menu C', 'Synthetic menu B'])
 
     process.stdout.write('Synthetic editor smoke test passed.\n')
   } finally {

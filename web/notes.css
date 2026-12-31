@@ -549,6 +549,17 @@ footer{padding-block:3px}footer>.icon{width:36px;height:36px}
 /* Keep the device controls and folder names usable even on very deep paths. */
 .bookrow.folder>button:first-child{padding-left:calc(22px + var(--indent));gap:7px}
 .bookrow.folder>button:first-child svg{width:17px}
+.bookrow.folder>button[draggable=true]{-webkit-user-drag:element}
+.bookrow.folder[data-folder-drop-position]{z-index:1}
+.bookrow.folder:is([data-folder-drop-position=before],[data-folder-drop-position=after]):not([data-folder-drop-tail])::after{
+  content:'';position:absolute;left:calc(8px + var(--drop-indent,var(--indent)));right:6px;height:2px;
+  background:var(--focus);border-radius:2px;pointer-events:none
+}
+.bookrow.folder[data-folder-drop-position=before]::after{top:0}
+.bookrow.folder[data-folder-drop-position=after]::after{bottom:0}
+.bookrow.folder[data-folder-drop-position=inside]>button:first-child,#foldersHeading[data-folder-drop-position=inside]{
+  background:var(--active);box-shadow:inset 0 0 0 1px var(--focus);border-radius:6px
+}
 .bookrow .branch{position:absolute;left:var(--indent);top:50%;transform:translateY(-50%);width:22px;height:26px;color:var(--muted);justify-content:center}
 .branch svg{width:14px;height:14px;transition:transform .12s}
 .branch[aria-expanded=false] svg{transform:rotate(-90deg)}

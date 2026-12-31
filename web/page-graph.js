@@ -225,7 +225,7 @@ window.pageGraph = (() => {
     for(const n of rows) for(let k=n.book;k&&!selected.has(k);k=tree.parent.get(k))selected.add(k)
     const only=object=>Object.fromEntries(Object.entries(object).filter(([k])=>selected.has(k)))
     return exportBundle({format:'tipo/notes/2',books:only(books),parents:only(Object.fromEntries(tree.parent)),
-      bookStyles:only(backupBookStyles()),notes:rows},filename(nameOf(get(id))).slice(0,75),true)
+      bookStyles:only(backupBookStyles()),bookOrders:only(backupBookOrders()),notes:rows},filename(nameOf(get(id))).slice(0,75),true)
   }
   function metadata(source,copy) {
     const {sortOrder,icon,year,cover,childStyle,seriesId}=source

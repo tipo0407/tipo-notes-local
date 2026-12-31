@@ -1,4 +1,4 @@
-# Tipo Notes Local 1.6.2
+# Tipo Notes Local 1.6.3
 
 [简体中文](README.md) · [Get the latest release](https://github.com/tipo0407/tipo-notes-local/releases/latest)
 
@@ -8,7 +8,11 @@
 
 Organize notes with folders and tags. Switch between compact titles and rich previews, search text, highlight a selection, annotate inline images and adjust each pane’s font size. Import Markdown files or format selected Markdown source as note content.
 
-In 1.6.1, each folder lists and counts only the notes stored directly in it. Expand the folder and select a subfolder to see its notes. Global search still spans folders.
+## Arrange folders
+
+Drag a folder by its name in the sidebar. A line marks where it will go in the list. A highlighted row means it will become a subfolder. Drop it on the Folders heading to return it to the top level. You can also right-click or open the ellipsis menu and choose Move up, Move down, or Move folder.
+
+Notes and subfolders move with their folder. Groups keep their original name order until you arrange them. Unfiled stays at the bottom. Each folder lists and counts only its direct notes. Search still spans folders.
 
 ## Import and read documents
 

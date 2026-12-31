@@ -109,6 +109,7 @@ const lib = new Library(), icons = {
   panel:'M5 4h14q2 0 2 2v12q0 2-2 2H5q-2 0-2-2V6q0-2 2-2ZM9 4v16',
   search:'M18 10.5a7.5 7.5 0 1 1-15 0 7.5 7.5 0 1 1 15 0ZM16 16l5 5',
   plus:'M5 12h14M12 5v14', down:'m6 9 6 6 6-6',back:'m14 5-7 7 7 7',
+  folderUp:'M12 20V4m-6 6 6-6 6 6',folderDown:'M12 4v16m-6-6 6 6 6-6',
   note:'M6 3h9l5 5v11q0 2-2 2H6q-2 0-2-2V5q0-2 2-2ZM14 3v6h6M8 12h7M8 16h5',
   star:'m12 2 3.1 6.3 7 1-5.1 5 1.2 7-6.2-3.4-6.2 3.4 1.2-7-5.1-5 7-1Z',
   link:'M10 14a4.7 4.7 0 0 0 6.6 0l3.2-3.2a4.7 4.7 0 0 0-6.6-6.6l-1.8 1.7M14 10a4.7 4.7 0 0 0-6.6 0l-3.2 3.2a4.7 4.7 0 0 0 6.6 6.6l1.8-1.7',
@@ -415,7 +416,8 @@ function collect(){
   const usedBooks=new Set([...notes.filter(({n})=>!n.demo).map(({n})=>n.book),...savedBooks.map(id=>lib.get(id).parent)])
   const implicitBooks=Object.keys(legacyBooks).filter(id=>usedBooks.has(id)&&lib.get(id)===undefined)
   books=Object.fromEntries(ids('inbox',savedBooks,implicitBooks).map(id=>[id,get(id).title]))
-  tree=folderIndex(books,Object.fromEntries(Object.keys(books).map(id=>[id,get(id).parent])))
+  tree=folderIndex(books,Object.fromEntries(Object.keys(books).map(id=>[id,get(id).parent])),
+    Object.fromEntries(Object.keys(books).map(id=>[id,get(id).sortOrder])))
   pageGraph.index(notes)
   tags=ids(notes.filter(x=>!x.n.trash&&showsNote(x.n)).flatMap(x=>x.n.tags))
 }
@@ -439,8 +441,8 @@ function visible(){
     (sort==='name'?nameOf(a.n).localeCompare(nameOf(b.n),language):b.n[sort]-a.n[sort])
   return !query&&(filter==='all'||Object.hasOwn(books,filter))?pageGraph.projectList(rows,compare):rows.sort(compare)
 }
-function navRow(id,k,label,col,count=notes.filter(({n})=>matches(n,id)).length) {
-  return '<button class="'+(filter===id?'selected':'')+'" data-filter="'+esc(id)+'"><span style="color:'+(col||'inherit')+'">'+icon(k)+'</span><span class="ellipsis">'+esc(label)+'</span><small>'+(count||'')+'</small></button>'
+function navRow(id,k,label,col,count=notes.filter(({n})=>matches(n,id)).length,draggable=false) {
+  return '<button class="'+(filter===id?'selected':'')+'" data-filter="'+esc(id)+'"'+(draggable?' draggable="true"':'')+'><span style="color:'+(col||'inherit')+'">'+icon(k)+'</span><span class="ellipsis">'+esc(label)+'</span><small>'+(count||'')+'</small></button>'
 }
 function drawNav(){
   const active=document.activeElement
@@ -1429,10 +1431,13 @@ function field(label,name,value='',max=300,extra=''){
 }
 // Parent IDs stay stable on move/rename. Iterative traversal handles arbitrarily
 // deep imports. Missing parents fall back to root, malformed loops are detached.
-function folderIndex(names, raw) {
+function validBookOrder(value){return Number.isFinite(value)&&Math.abs(value)<=Number.MAX_SAFE_INTEGER}
+function folderIndex(names, raw, rawOrders={}) {
   const parent=new Map(), children=new Map([['',[]]])
   const order=[], depth=new Map(), end=new Map(), start=new Map()
   const keys=Object.keys(names).filter(id=>id!=='inbox')
+  const orders=new Map(keys.filter(id=>rawOrders&&typeof rawOrders==='object'&&!Array.isArray(rawOrders)&&
+    Object.hasOwn(rawOrders,id)&&validBookOrder(rawOrders[id])).map(id=>[id,rawOrders[id]]))
   for(const id of keys) children.set(id,[])
   for(const id of keys){
     const p=raw[id]
@@ -1451,11 +1456,13 @@ function folderIndex(names, raw) {
   for(const id of keys) children.get(parent.get(id)).push(id)
   const codePoints=new Map(keys.map(id=>[id,Array.from(String(names[id]??'').normalize('NFC'),ch=>ch.codePointAt(0))]))
   for(const group of children.values())group.sort((a,b)=>{
+    if(orders.has(a)!==orders.has(b))return orders.has(a)?-1:1
+    if(orders.has(a)&&orders.get(a)!==orders.get(b))return orders.get(a)-orders.get(b)
     const left=codePoints.get(a),right=codePoints.get(b)
     for(let i=0;i<Math.min(left.length,right.length);i++){
       if(left[i]!==right[i])return left[i]-right[i]
     }
-    return left.length-right.length
+    return left.length-right.length||(a<b?-1:a>b?1:0)
   })
   const stack=children.get('').slice().reverse().map(id=>[id,0])
   while(stack.length){
@@ -1472,7 +1479,7 @@ function folderIndex(names, raw) {
     for(let k=id;k;k=parent.get(k))namesInPath.push(names[k])
     return namesInPath.reverse().join(' / ')
   }
-  return {parent,children,order,depth,end,contains,path}
+  return {parent,children,order,depth,end,contains,path,orders}
 }
 let tree
 const folded=new Set((localStorage.getItem('folded-folders')||'').split(',').filter(Boolean))
@@ -1493,11 +1500,137 @@ function folderRows(){
     const more=ib('more',ui('管理「',"Manage “")+title+ui('」',"”"),'manage:'+id,'extra')
     const toggle=branch?'<button class="branch" data-do="fold:'+id+'" aria-expanded="'+!closed+'" aria-label="'+(closed?ui('展开',"Expand "):ui('收起',"Collapse "))+esc(title)+'">'+icon('down')+'</button>':''
     html+='<div class="bookrow folder" style="--indent:'+Math.min(depth*15,72)+'px" title="'+esc(tree.path(id))+'" data-level="'+(depth+1)+'">'+
-      navRow(id,branch&&!closed?'opened':'folder',title,depth? 'var(--green)':palette[(i+1)%palette.length],counts.get(id)||0)+
+      navRow(id,branch&&!closed?'opened':'folder',title,depth? 'var(--green)':palette[(i+1)%palette.length],counts.get(id)||0,true)+
       toggle+more+'</div>'
     if(closed)i=tree.end.get(id)-1
   }
   return html+'<div class="bookrow">'+navRow('inbox','folder',bookLabel('inbox'),palette[0],counts.get('inbox')||0)+'</div>'
+}
+let draggedFolder='', folderDropMarks=[], folderDragFrame=0, folderDragPoint=null, folderDragClick=false
+function clearFolderDrop(){
+  for(const row of folderDropMarks){
+    row.removeAttribute('data-folder-drop-position')
+    row.removeAttribute('data-folder-drop-tail')
+    row.style.removeProperty('--drop-indent')
+  }
+  folderDropMarks=[]
+}
+function folderDropAction(target,y){
+  if(!tree?.parent.has(draggedFolder)||!noteImportReady())return
+  const row=target?.closest('#nav .bookrow.folder,#foldersHeading')
+  if(!row)return
+  let parent='',before='',position='inside'
+  if(row.id!=='foldersHeading'){
+    const id=row.querySelector('[data-filter]')?.dataset.filter
+    if(!tree.parent.has(id)||tree.contains(draggedFolder,id))return
+    const rect=row.getBoundingClientRect(),fraction=(y-rect.top)/Math.max(1,rect.height)
+    position=fraction<.25?'before':fraction>.75?'after':'inside'
+    parent=position==='inside'?id:tree.parent.get(id)
+    if(position==='before')before=id
+    else if(position==='after'){
+      const siblings=tree.children.get(parent).filter(k=>k!==draggedFolder)
+      before=siblings[siblings.indexOf(id)+1]||''
+    }
+  }
+  const siblings=tree.children.get(parent)
+  if((!parent&&books[draggedFolder]===books.inbox)||
+    siblings.some(k=>k!==draggedFolder&&books[k]===books[draggedFolder]))return
+  if(tree.parent.get(draggedFolder)===parent&&
+    (siblings[siblings.indexOf(draggedFolder)+1]||'')===before)return
+  return {row,parent,before,position}
+}
+function markFolderDrop(action){
+  clearFolderDrop()
+  if(!action)return
+  const {row,position}=action
+  row.dataset.folderDropPosition=position
+  folderDropMarks.push(row)
+  if(position==='after'){
+    const id=row.querySelector('[data-filter]').dataset.filter
+    let tail=row
+    while(tail.nextElementSibling?.matches('.bookrow.folder')){
+      const next=tail.nextElementSibling
+      if(!tree.contains(id,next.querySelector('[data-filter]').dataset.filter))break
+      tail=next
+    }
+    if(tail!==row){
+      row.dataset.folderDropTail=''
+      tail.dataset.folderDropPosition=position
+      tail.style.setProperty('--drop-indent',row.style.getPropertyValue('--indent'))
+      folderDropMarks.push(tail)
+    }
+  }
+}
+function scrollFolderDrag(){
+  folderDragFrame=0
+  if(!draggedFolder||!folderDragPoint)return
+  const nav=$('#nav'),rect=nav.getBoundingClientRect(),{x,y}=folderDragPoint
+  if(x<rect.left||x>rect.right||y<rect.top||y>rect.bottom)return
+  const edge=Math.min(36,rect.height/3)
+  const amount=y<rect.top+edge?-Math.ceil((rect.top+edge-y)/4):
+    y>rect.bottom-edge?Math.ceil((y-rect.bottom+edge)/4):0
+  if(!amount)return
+  const previous=nav.scrollTop
+  nav.scrollTop+=amount
+  if(nav.scrollTop===previous)return
+  markFolderDrop(folderDropAction(document.elementFromPoint(x,y),y))
+  folderDragFrame=requestAnimationFrame(scrollFolderDrag)
+}
+function endFolderDrag(){
+  draggedFolder=''
+  folderDragPoint=null
+  cancelAnimationFrame(folderDragFrame)
+  folderDragFrame=0
+  clearFolderDrop()
+}
+document.addEventListener('dragstart',e=>{
+  const button=e.target.closest?.('#nav .bookrow.folder > [data-filter]')
+  if(!button)return
+  if(!tree?.parent.has(button.dataset.filter)||!noteImportReady()||!e.dataTransfer){e.preventDefault();return}
+  draggedFolder=button.dataset.filter
+  folderDragClick=true
+  closeMenu()
+  e.dataTransfer.setData('application/x-tipo-folder',draggedFolder)
+  e.dataTransfer.effectAllowed='move'
+})
+document.addEventListener('dragover',e=>{
+  if(!draggedFolder)return
+  // Folder drags must never become text or attachment drops in the editor.
+  e.preventDefault();e.stopPropagation()
+  const action=folderDropAction(e.target,e.clientY)
+  if(e.dataTransfer)e.dataTransfer.dropEffect=action?'move':'none'
+  markFolderDrop(action)
+  folderDragPoint={x:e.clientX,y:e.clientY}
+  if(!folderDragFrame)folderDragFrame=requestAnimationFrame(scrollFolderDrag)
+},true)
+document.addEventListener('dragleave',e=>{
+  if(draggedFolder&&!e.relatedTarget){
+    clearFolderDrop()
+    folderDragPoint=null
+  }
+})
+document.addEventListener('drop',e=>{
+  if(!draggedFolder)return
+  e.preventDefault();e.stopPropagation()
+  const id=draggedFolder,action=folderDropAction(e.target,e.clientY)
+  endFolderDrag()
+  if(action)positionFolder(id,action.parent,action.before)
+},true)
+document.addEventListener('dragend',endFolderDrag)
+document.addEventListener('pointerdown',()=>{
+  if(draggedFolder)endFolderDrag()
+  folderDragClick=false
+},true)
+document.addEventListener('click',e=>{
+  if(folderDragClick&&e.detail&&e.target.closest('#sidebar')){
+    e.preventDefault();e.stopImmediatePropagation()
+  }
+  folderDragClick=false
+},true)
+function shiftFolder(id,offset){
+  const parent=tree.parent.get(id),siblings=tree.children.get(parent),index=siblings.indexOf(id)
+  if(index+offset<0||index+offset>=siblings.length)return
+  positionFolder(id,parent,offset<0?siblings[index-1]:siblings[index+2]||'')
 }
 function folderOptions(selected,omitted='',forParent=false){
   const root=forParent?'':'inbox'
@@ -1506,19 +1639,78 @@ function folderOptions(selected,omitted='',forParent=false){
   return options.map(k=>
     '<option value="'+esc(k)+'" '+(k===selected?'selected':'')+'>'+esc(k?bookPath(k):ui('顶层',"Top level"))+'</option>').join('')
 }
-function checkFolder(parent,title,id=''){
-  let msg=''
-  if(!title)msg=ui('请输入名称',"Enter a name.")
-  else if(id&&!books[id]||parent&&!tree.parent.has(parent))msg=ui('文件夹已更新，请重新选择',"Folder changed. Select again.")
-  else if(id&&tree.contains(id,parent))msg=ui('不能将文件夹移到自身或它的子文件夹中',"A folder cannot be moved into itself or its descendants.")
-  else if((!parent&&title===books.inbox)||tree.children.get(parent).some(k=>k!==id&&books[k]===title))msg=ui('同级已有这个名称，请换一个',"A folder with this name already exists at this level. Choose another name.")
-  if(msg){
-    const input=$('#form input')||$('#form select')
+function folderError(msg){
+  const input=modal.open&&($('#form input')||$('#form select'))
+  if(input){
     input.setCustomValidity(msg);input.reportValidity()
     input.oninput=()=>input.setCustomValidity('')
     $('#form').onchange=()=>input.setCustomValidity('')
-    return false
+  }else toast(msg)
+  return false
+}
+function checkFolder(parent,title,id=''){
+  let msg=''
+  if(!tree||(id&&!tree.parent.has(id))||!tree.children.has(parent))msg=ui('文件夹已更新，请重新选择',"Folder changed. Select again.")
+  else if(!title)msg=ui('请输入名称',"Enter a name.")
+  else if(id&&tree.contains(id,parent))msg=ui('不能将文件夹移到自身或它的子文件夹中',"A folder cannot be moved into itself or its descendants.")
+  else if((!parent&&title===books.inbox)||tree.children.get(parent).some(k=>k!==id&&books[k]===title))msg=ui('同级已有这个名称，请换一个',"A folder with this name already exists at this level. Choose another name.")
+  return msg?folderError(msg):true
+}
+function saveBookRank(id,value){
+  const book=get(id)
+  if(book?.kind==='book'&&book.sortOrder!==value)lib.save(id,{...book,sortOrder:value})
+}
+// Keep existing positions when appending to a group that has manual order.
+// Old, unordered folders retain their displayed order if they are promoted.
+function appendFolderOrder(group,force=false){
+  const ranked=group.filter(k=>validBookOrder(get(k)?.sortOrder))
+  if(!ranked.length&&!force)return undefined
+  const unordered=group.filter(k=>!validBookOrder(get(k)?.sortOrder))
+  let order=ranked.length?get(ranked.at(-1)).sortOrder:0
+  if(validBookOrder(order+(unordered.length+1)*1024)){
+    for(const id of unordered){order+=1024;saveBookRank(id,order)}
+    return order+1024
   }
+  group.forEach((id,i)=>saveBookRank(id,(i+1)*1024))
+  return (group.length+1)*1024
+}
+function positionFolder(id,parent,before=''){
+  if(modal.open?(!tree||composing||unsaved||pendingImports||pendingAdds||pendingExports||pendingPicker||updateLocked||locking||!lib.ready):!noteImportReady())
+    return folderError(ui('请先完成当前操作',"Finish the current operation first"))
+  collect()
+  if(!id)return folderError(ui('文件夹已更新，请重新选择',"Folder changed. Select again."))
+  if(!checkFolder(parent,books[id],id))return false
+  const previous=tree.parent.get(id), siblings=tree.children.get(parent)
+  if(before===id&&previous===parent)return true
+  const list=siblings.filter(k=>k!==id), pos=before?list.indexOf(before):list.length
+  if(pos<0)return folderError(ui('文件夹已更新，请重新选择',"Folder changed. Select again."))
+  if(previous===parent&&siblings.indexOf(id)===pos)return true
+  // Check stored ancestry as well as the projected tree, which can detach
+  // malformed parent cycles for display.
+  const ancestors=new Set([id])
+  for(let k=parent;k&&get(k)?.kind==='book';k=get(k).parent){
+    if(ancestors.has(k))return folderError(ui('不能将文件夹移到自身或它的子文件夹中',"A folder cannot be moved into itself or its descendants."))
+    ancestors.add(k)
+  }
+  const book={...get(id),parent}
+  if(!list.length)delete book.sortOrder
+  else {
+    const left=pos?get(list[pos-1]).sortOrder:null
+    const right=pos<list.length?get(list[pos]).sortOrder:null
+    let order=left===null?right-1024:right===null?left+1024:left+(right-left)/2
+    if(!list.every(k=>validBookOrder(get(k).sortOrder))||!validBookOrder(order)||
+      (left!==null&&order<=left)||(right!==null&&order>=right)){
+      list.splice(pos,0,id)
+      list.forEach((k,i)=>{if(k!==id)saveBookRank(k,(i+1)*1024)})
+      order=(pos+1)*1024
+    }
+    book.sortOrder=order
+  }
+  lib.save(id,book)
+  collect()
+  reveal(id)
+  drawNav();drawList();drawEditor()
+  $('#nav [data-filter="'+CSS.escape(id)+'"]')?.scrollIntoView({block:'nearest'})
   return true
 }
 function askBook(id='',noteToMove='',parent=''){
@@ -1532,7 +1724,12 @@ function askBook(id='',noteToMove='',parent=''){
     if(noteToMove&&!availableNote(noteToMove))return
     if(!checkFolder(p,title,id))return false
     const book=id||'b-'+crypto.randomUUID()
-    lib.save(book,{...get(book),kind:'book',title,parent:p})
+    const doc={...get(book),kind:'book',title,parent:p}
+    if(!id){
+      const order=appendFolderOrder(tree.children.get(p))
+      if(order!==undefined)doc.sortOrder=order
+    }
+    lib.save(book,doc)
     collect();reveal(book)
     if(noteToMove){if(noteToMove===current&&books[filter])filter=book;pageGraph.moveFolder(noteToMove,book)}
     else if(!id)navigate(book)
@@ -1541,11 +1738,13 @@ function askBook(id='',noteToMove='',parent=''){
   })
 }
 function moveFolder(id){
+  const original=tree.parent.get(id),title=books[id]
   ask(ui('移动「',"Move “")+books[id]+ui('」',"”"),ui('<label>移到<select name="parent">',"<label>Move to<select name=\"parent\">")+folderOptions(tree.parent.get(id),id,true)+ui('</select></label><p>其中的笔记和子文件夹将一起移动。</p>',"</select></label><p>Its notes and subfolders will move with it.</p>"),ui('移动',"Move"),({parent})=>{
+    collect()
+    if(tree.parent.get(id)!==original||books[id]!==title)return folderError(ui('文件夹已更新，请重新选择',"Folder changed. Select again."))
     if(!checkFolder(parent,books[id],id))return false
-    lib.save(id,{...get(id),kind:'book',title:books[id],parent})
-    collect();reveal(id);draw()
-    $('#nav [data-filter="'+id+'"]')?.scrollIntoView({block:'nearest'})
+    if(parent===original)return true
+    return positionFolder(id,parent)
   })
 }
 function deleteFolder(id){
@@ -1578,15 +1777,48 @@ function download(filename,content,type) {
 function backupBookStyles(){
   return Object.fromEntries(tree.order.map(id=>[id,get(id)?.readingStyle]).filter(([,style])=>noteImports.validStyle(style)))
 }
+function backupBookOrders(){
+  return Object.fromEntries(tree.orders)
+}
 function restoredBookStyle(styles,id){
   const value=styles&&typeof styles==='object'&&Object.hasOwn(styles,id)?styles[id]:null
   return noteImports.validStyle(value)?{readingStyle:value}:{}
+}
+function restoreFolders(imported,names,styles){
+  // Keep the current library's relative positions and append only missing
+  // folders in the imported sibling order. A legacy alphabetical group
+  // remains alphabetical when neither side has manual positions.
+  const byPath=new Map(tree.order.map(k=>[JSON.stringify([tree.parent.get(k),books[k]]),k]))
+  const children=new Map([...tree.children].map(([p,ids])=>[p,ids.slice()]))
+  const orderedParents=new Set([...imported.orders.keys()].map(k=>imported.parent.get(k)))
+  const mapped=new Map(),nextOrders=new Map()
+  for(const k of imported.order){
+    const sourceParent=imported.parent.get(k),parent=mapped.get(sourceParent)||'',title=names[k],key=JSON.stringify([parent,title])
+    const style=restoredBookStyle(styles,k)
+    if(!byPath.has(key)){
+      const id='b-'+crypto.randomUUID(),group=children.get(parent)||[]
+      const doc={kind:'book',title,parent,...style}
+      const force=orderedParents.has(sourceParent)
+      let order=nextOrders.get(parent)
+      if(!nextOrders.has(parent)||(force&&order===undefined)||
+        (order!==undefined&&!validBookOrder(order)))order=appendFolderOrder(group,force)
+      if(order!==undefined)doc.sortOrder=order
+      nextOrders.set(parent,order===undefined?undefined:order+1024)
+      lib.save(id,doc)
+      group.push(id);children.set(parent,group);byPath.set(key,id)
+    }else{
+      const id=byPath.get(key),existing=get(id)
+      if(style.readingStyle&&!noteImports.validStyle(existing?.readingStyle))lib.save(id,{...existing,...style})
+    }
+    mapped.set(k,byPath.get(key))
+  }
+  return mapped
 }
 function backup(){
   if(!lib.ready||unsaved||composing||updateLocked||locking||pendingPicker||pendingImports||pendingAdds||pendingExports){
     toast(ui('请先完成当前编辑或文件操作，再导出备份。','Finish the edit or file operation before exporting.'));return
   }
-  const data={format:'tipo/notes/2',books,parents:Object.fromEntries(tree.parent),bookStyles:backupBookStyles(),notes:notes.filter(x=>!x.n.demo).map(({id,n})=>pageGraph.snapshot(id,n))}
+  const data={format:'tipo/notes/2',books,parents:Object.fromEntries(tree.parent),bookStyles:backupBookStyles(),bookOrders:backupBookOrders(),notes:notes.filter(x=>!x.n.demo).map(({id,n})=>pageGraph.snapshot(id,n))}
   return exportBundle(data,ui('拾页本地版','Tipo Notes Local')+'-'+new Date().toISOString().slice(0,10))
 }
 let pendingImports=0, pendingExports=0
@@ -1609,7 +1841,7 @@ async function restore(file) {
     }
     if(!['tipo/notes/1','tipo/notes/2'].includes(data.format)||!Array.isArray(data.notes)||!data.books||typeof data.books!=='object'||Array.isArray(data.books))throw Error()
     const names=Object.fromEntries(Object.entries(data.books).filter(([k])=>/^b-[\w-]{1,78}$/.test(k)).map(([k,v])=>[k,String(v).slice(0,50).trim()||'未命名文件夹']))
-    const imported=folderIndex(names,data.format==='tipo/notes/2'?data.parents||{}:{})
+    const imported=folderIndex(names,data.format==='tipo/notes/2'?data.parents||{}:{},data.format==='tipo/notes/2'?data.bookOrders:{})
     const batch=data.notes.map(n=>{
       const copy={...blank(),title:String(n.title??'').slice(0,300),link:urlOf(n.link).slice(0,4096),html:clean(String(n.html??'')),
         tags:(Array.isArray(n.tags)?n.tags:[]).slice(0,24).map(t=>String(t).slice(0,40)),star:!!n.star,pin:!!n.pin,trash:!!n.trash}
@@ -1639,19 +1871,8 @@ async function commitImport(imported,names,batch,assets,bookStyles) {
     }
     // Refresh folder paths before merging the imported tree.
     if(!await lib.sync())throw Error(lib.status)
-    const byPath=new Map(tree.order.map(k=>[JSON.stringify([tree.parent.get(k),books[k]]),k]))
-    const mapped=new Map()
-    for(const k of imported.order){
-      const parent=mapped.get(imported.parent.get(k))||'',title=names[k],key=JSON.stringify([parent,title])
-      if(!byPath.has(key)){
-        const id='b-'+crypto.randomUUID()
-        lib.save(id,{kind:'book',title,parent,...restoredBookStyle(bookStyles,k)})
-        byPath.set(key,id)
-      }
-      const id=byPath.get(key),existing=get(id),style=restoredBookStyle(bookStyles,k)
-      if(style.readingStyle&&!noteImports.validStyle(existing?.readingStyle))lib.save(id,{...existing,...style})
-      mapped.set(k,id)
-    }
+    collect()
+    const mapped=restoreFolders(imported,names,bookStyles)
     pageGraph.restore(batch,mapped)
     navigate('all')
     if(await lib.flush())toast(ui('已导入 ',"Imported ")+batch.length+ui(' 篇笔记'," notes"))
@@ -2299,7 +2520,7 @@ function editNoteSource(target){
 function exportNote(target){
   const n=availableNote(target)
   if(!n)return
-  if(n.files?.length)exportBundle({format:'tipo/notes/2',books,parents:Object.fromEntries(tree.parent),bookStyles:backupBookStyles(),notes:[pageGraph.snapshot(target,n)]},filename(nameOf(n)).slice(0,75))
+  if(n.files?.length)exportBundle({format:'tipo/notes/2',books,parents:Object.fromEntries(tree.parent),bookStyles:backupBookStyles(),bookOrders:backupBookOrders(),notes:[pageGraph.snapshot(target,n)]},filename(nameOf(n)).slice(0,75))
   else download(nameOf(n).replace(/[/:]/g,'-').slice(0,80)+'.html','<!doctype html><html lang="zh-CN"><meta charset="UTF-8"><title>'+esc(nameOf(n))+'</title><style>body{max-width:760px;margin:50px auto;font:17px/1.8 system-ui;padding:0 20px;white-space:pre-wrap}img{max-width:100%}blockquote{border-left:3px solid #75a08a;padding-left:15px}</style><h1>'+esc(nameOf(n))+'</h1>'+(n.link?'<p>'+esc(n.link)+'</p>':'')+clean(n.html,true)+'</html>','text/html')
 }
 function noteDetails(target){
@@ -2350,10 +2571,13 @@ function pageActions(target,anchor) {
 function folderMenu(anchor,id,point){
   if(!tree.parent.has(id))return
   const manage=fn=>()=>{if(tree.parent.has(id))fn();else toast(ui('文件夹已更新，请重试',"Folder changed. Try again."))}
+  const siblings=tree.children.get(tree.parent.get(id)),index=siblings.indexOf(id)
   menu(anchor,[['plus',ui('新建子文件夹',"New subfolder"),manage(()=>askBook('','',id))],
     ['upload',ui('导入文稿或 PDF','Import documents or PDFs'),manage(()=>noteImports.openPicker(id))],
     ['appearance',ui('默认阅读样式','Default reading style'),manage(()=>window.noteReader?.style(anchor,id))],
-    ['edit',ui('重命名',"Rename"),manage(()=>askBook(id))],['folder',ui('移动文件夹',"Move folder"),manage(()=>moveFolder(id))],null,
+    ['edit',ui('重命名',"Rename"),manage(()=>askBook(id))],['folder',ui('移动文件夹',"Move folder"),manage(()=>moveFolder(id))],
+    ...(index>0?[['folderUp',ui('上移',"Move up"),manage(()=>shiftFolder(id,-1))]]:[]),
+    ...(index<siblings.length-1?[['folderDown',ui('下移',"Move down"),manage(()=>shiftFolder(id,1))]]:[]),null,
     ['trash',ui('删除文件夹',"Delete folder"),manage(()=>deleteFolder(id)),'danger']],point)
 }
 function act(action,anchor) {
