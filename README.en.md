@@ -1,4 +1,4 @@
-# Tipo Notes Local 1.6.1
+# Tipo Notes Local 1.6.2
 
 [简体中文](README.md) · [Get the latest release](https://github.com/tipo0407/tipo-notes-local/releases/latest)
 
@@ -23,6 +23,10 @@ A document body can be up to 16 MiB. A PDF or other attachment can be up to 256 
 ![Fictional phone-sized reading example](docs/phone.png)
 
 ## Pages and collections
+
+In 1.6.2, folders and All Notes show each parent above its indented subpages in chapter order. Pinning a subpage brings the whole group to the top. Search and tag filters show only matching pages, with their paths.
+
+![Nested pages in a fictional travel journal](docs/nested-pages.png)
 
 Version 1.6.0 adds a page tree for long-form work. Create an empty collection, add pages and subpages, and drag them to arrange the hierarchy. Mark a page as a template to copy its structure into a new year. The copy keeps titles, hierarchy, order, and styles, with empty bodies and attachments. Years can be inherited down the tree, and a reading style can be set as the default for child pages. Page links work in a page that has opened the same local notes library.
 

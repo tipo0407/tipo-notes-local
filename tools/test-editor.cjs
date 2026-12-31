@@ -242,6 +242,11 @@ async function main() {
 
     await folder('Synthetic direct parent').locator('[data-filter]').click()
     assert.deepEqual(await page.locator('#list .row[data-id] .heading').allTextContents(), ['Synthetic parent note'])
+    assert.deepEqual(await page.locator('#list .noterow').evaluateAll(rows => rows.map(row => ({
+      depth: row.getAttribute('data-page-depth'),
+      directRow: !!row.querySelector(':scope > button.row[data-id]'),
+      hasHeading: !!row.querySelector(':scope > button.row[data-id] .heading')
+    }))), [{ depth: '0', directRow: true, hasHeading: true }])
     await folder('Synthetic direct child').locator('[data-filter]').click()
     assert.deepEqual(await page.locator('#list .row[data-id] .heading').allTextContents(), ['Synthetic child note'])
     await folder('Synthetic direct grandchild').locator('[data-filter]').click()

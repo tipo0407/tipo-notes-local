@@ -61,12 +61,36 @@
 .reader-sheet .page-heading{margin-bottom:20px}
 .reader-sheet .page-subpages{margin:0 0 24px}
 .reader-sheet .page-crumbs{overflow:visible}
+/* Nested pages in the note list. Keep the row itself full width so selection
+   and hover backgrounds continue to span the list. */
+#list .noterow[data-page-depth]:is(.has-children,.is-subpage) .row{min-width:0;max-width:100%}
+#list .noterow[data-page-depth] .heading{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#list .noterow.has-children .heading{font-weight:650}
+#list .noterow.is-subpage{--tree-step:15px;--tree-base:14px;--tree-indent:min(75px,calc(var(--page-depth,1)*var(--tree-step)))}
+#list .noterow.is-subpage .row{padding-left:calc(var(--tree-base) + var(--tree-indent))}
+#list .noterow.is-subpage .page-branch{--branch-y:25px;position:absolute;inset:0;z-index:1;pointer-events:none}
+#list .noterow.is-subpage .page-branch::before,#list .noterow.is-subpage .page-branch::after,#list .noterow.is-subpage .page-branch i{content:"";position:absolute;background:var(--line);opacity:.72}
+#list .noterow.is-subpage .page-branch::before{top:0;bottom:0;left:calc(var(--tree-indent) + var(--tree-base) - 9px);width:1px}
+#list .noterow.is-subpage.is-last-child .page-branch::before{bottom:calc(100% - var(--branch-y))}
+#list .noterow.is-subpage .page-branch::after{top:var(--branch-y);left:calc(var(--tree-indent) + var(--tree-base) - 9px);width:6px;height:1px}
+#list .noterow.is-subpage .page-branch i{top:0;bottom:0;left:calc(var(--ancestor-depth,1)*var(--tree-step) + var(--tree-base) - 9px);width:1px}
+#list .noterow.is-subpage .row:before{display:none}
+#list .noterow.is-subpage .rowtop{min-width:0;padding-right:28px}
+#list .noterow.is-subpage .rowend{min-width:0}
+#list .noterow.is-subpage .rowend .ellipsis{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#listPane.is-compact .noterow.is-subpage{--tree-base:10px}
+#listPane.is-compact .noterow.is-subpage .page-branch{--branch-y:50%}
+#listPane.is-compact .page-list-year{flex:none;margin-left:7px;color:var(--muted);font-size:max(10px,calc(var(--size-list) - 3px));font-variant-numeric:tabular-nums}
+#listPane.is-compact .noterow.is-subpage time{margin-left:auto}
 @media (hover:none),(pointer:coarse){
   .page-tree-more{visibility:visible}
   .page-tree-title{min-height:35px}
   .page-tree-toggle{height:34px}
 }
 @media (max-width:680px){
+  #list .noterow.is-subpage{--tree-step:12px;--tree-base:12px;--tree-indent:min(48px,calc(var(--page-depth,1)*var(--tree-step)))}
+  #list .noterow.is-subpage .page-branch i[style*="--ancestor-depth:4"]{display:none}
+  #listPane.is-compact .noterow.is-subpage{--tree-base:9px}
   .page-heading-line{gap:4px 6px}
   .page-cover-hero{aspect-ratio:2.65}
   .page-cover-thumb{width:58px;height:56px}

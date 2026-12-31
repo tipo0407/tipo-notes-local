@@ -42,6 +42,30 @@ window.pageGraph = (() => {
     }
     for (const ids of branches.values()) ids.sort(compare)
   }
+  // Project only the rows matched by the list filter. A missing parent
+  // starts a new group, while visible children follow their graph order.
+  function projectList(rows, compareRows) {
+    const byId = new Map(rows.map(row => [row.id, row])), groups=[]
+    for (const root of rows) {
+      if (byId.has(parent(root.id))) continue
+      const group=[], stack=[[root.id,0,false,[]]]
+      let groupPinned=false
+      while (stack.length) {
+        const [id,pageDepth,lastChild,branchDepths]=stack.pop()
+        const row=byId.get(id)
+        const kids=children(id).filter(k=>byId.has(k))
+        groupPinned ||= !!row.n.pin
+        group.push({...row,pageDepth,hasChildren:kids.length>0,lastChild,branchDepths})
+        // Keep only the visible ancestor columns that continue below this row.
+        const nextBranches=pageDepth>0&&pageDepth<=4&&!lastChild?[...branchDepths,pageDepth]:branchDepths
+        for (let i=kids.length-1;i>=0;i--) stack.push([kids[i],pageDepth+1,i===kids.length-1,nextBranches])
+      }
+      group[0].groupPinned=groupPinned
+      groups.push(group)
+    }
+    groups.sort((a,b)=>compareRows(a[0],b[0]))
+    return groups.flat()
+  }
   function ancestors(id) {
     const path=[]
     for(let k=parent(id);k;k=parent(k)) path.push(k)
@@ -276,7 +300,7 @@ window.pageGraph = (() => {
       lib.save(next,copy)
     }
   }
-  return {index,parent,children,roots,ancestors,walk,root,isCollection,year,style,open,
+  return {index,parent,children,roots,projectList,ancestors,walk,root,isCollection,year,style,open,
     context,label,appendOrder,move:relocate,moveFolder,copySource,link,copyLink,start,follow,
     snapshot,backup,prepareRestore,restore}
 })()

@@ -429,13 +429,15 @@ function matches(n,f){
   return f.startsWith('tag:')?n.tags.includes(f.slice(4)):keyFor(n)===f
 }
 function visible(){
-  return notes.filter(({id,n})=>{
+  const rows=notes.filter(({id,n})=>{
     if(!matches(n,filter))return false
     if(!query)return true
     const text=[n.title,n.link,pageGraph.context(id,n),n.tags.join(' '),...(n.files||[]).map(f=>f.name),summary(n).text].join(' ').toLowerCase()
     return query.split(/\s+/).every(word=>text.includes(word))
-  }).sort((a,b)=>Number(b.n.pin)-Number(a.n.pin)||Number(!!a.n.demo)-Number(!!b.n.demo)||
-    (sort==='name'?nameOf(a.n).localeCompare(nameOf(b.n),language):b.n[sort]-a.n[sort]))
+  })
+  const compare=(a,b)=>Number(b.groupPinned??b.n.pin)-Number(a.groupPinned??a.n.pin)||Number(!!a.n.demo)-Number(!!b.n.demo)||
+    (sort==='name'?nameOf(a.n).localeCompare(nameOf(b.n),language):b.n[sort]-a.n[sort])
+  return !query&&(filter==='all'||Object.hasOwn(books,filter))?pageGraph.projectList(rows,compare):rows.sort(compare)
 }
 function navRow(id,k,label,col,count=notes.filter(({n})=>matches(n,id)).length) {
   return '<button class="'+(filter===id?'selected':'')+'" data-filter="'+esc(id)+'"><span style="color:'+(col||'inherit')+'">'+icon(k)+'</span><span class="ellipsis">'+esc(label)+'</span><small>'+(count||'')+'</small></button>'
@@ -469,16 +471,24 @@ function drawList(rows=visible()){
   const compact=view==='compact'
   drawView()
   let group='',html=''
-  for (const {id,n} of rows) {
-    if(!compact){
-      const next=n.pin?ui('置顶',"Pinned"):n.demo?ui('示例笔记',"Example Note"):sort==='name'?ui('按名称',"By Name"):new Date(n[sort]).toDateString()===new Date().toDateString()?ui('今天',"Today"):ui('更早',"Earlier")
-      if(group!==next) { group=next;html+='<div class="divider">'+(n.pin?icon('pin'):'')+next+'</div>' }
+  for (const {id,n,pageDepth,hasChildren,lastChild,groupPinned,branchDepths} of rows) {
+    const grouped=pageDepth!==undefined,pinned=groupPinned??n.pin
+    if(!compact&&!pageDepth){
+      const next=pinned?ui('置顶',"Pinned"):n.demo?ui('示例笔记',"Example Note"):sort==='name'?ui('按名称',"By Name"):new Date(n[sort]).toDateString()===new Date().toDateString()?ui('今天',"Today"):ui('更早',"Earlier")
+      if(group!==next) { group=next;html+='<div class="divider">'+(pinned?icon('pin'):'')+next+'</div>' }
     }
     const heading='<span class="heading">'+esc(nameOf(n))+'</span>'
-    html+='<div class="noterow"><button data-id="'+esc(id)+'" aria-haspopup="menu" class="row '+(id===current?'current':'')+'">'
+    const nest=grouped?(hasChildren?' has-children':'')+(pageDepth?' is-subpage':'')+(lastChild?' is-last-child':''):''
+    const depth=grouped?' data-page-depth="'+pageDepth+'" style="--page-depth:'+pageDepth+'"':''
+    const simplePath=grouped&&(pageDepth>0||filter!=='all')
+    const context=compact&&simplePath?esc(pageGraph.context(id,n)):''
+    const pathTitle=context?' title="'+context+'" aria-description="'+context+'"':''
+    html+='<div class="noterow'+nest+'"'+depth+'><button data-id="'+esc(id)+'" aria-haspopup="menu" class="row '+(id===current?'current':'')+'"'+pathTitle+'>'
     if(compact){
-      const path=pageGraph.label(id,n)
-      html+=(path?'<span class="page-caption">'+heading+path+'</span>':heading)+rowTime(n)
+      const path=simplePath?'':pageGraph.label(id,n)
+      const y=simplePath?pageGraph.year(id):null
+      const showYear=y&&(!pageDepth||y!==pageGraph.year(pageGraph.parent(id)))
+      html+=(path?'<span class="page-caption">'+heading+path+'</span>':heading)+(showYear?'<span class="page-list-year">'+y+'</span>':'')+rowTime(n)
     }
     else{
       const info=summary(n)
@@ -487,8 +497,9 @@ function drawList(rows=visible()){
         '<div class="snippet"><span>'+esc(info.text.slice(0,128)||n.link||n.files?.[0]?.name||(info.image?ui('图片',"Photo"):ui('暂无内容',"No content")))+'</span>'+(info.image?'<img alt="" src="'+info.image+'">':'')+'</div>'+
         '<div class="rowend">'+icon(keyFor(n)==='inbox'?'folder':'book')+'<span class="ellipsis">'+esc(pageGraph.context(id,n))+'</span>'+rowTime(n)+'</div>'
     }
-    html+='</button>'+
-      '<button class="icon extra" data-note-menu="'+esc(id)+ui('" title="更多操作" aria-label="更多操作" aria-haspopup="menu">',"\" title=\"More actions\" aria-label=\"More actions\" aria-haspopup=\"menu\">")+icon('more')+'</button></div>'
+    html+='</button>'
+    if(pageDepth)html+='<span class="page-branch" aria-hidden="true">'+branchDepths.map(d=>'<i style="--ancestor-depth:'+d+'"></i>').join('')+'</span>'
+    html+='<button class="icon extra" data-note-menu="'+esc(id)+ui('" title="更多操作" aria-label="更多操作" aria-haspopup="menu">',"\" title=\"More actions\" aria-label=\"More actions\" aria-haspopup=\"menu\">")+icon('more')+'</button></div>'
   }
   if(!html)html='<div class="empty">'+icon(query?'search':'note')+(query?ui('没有找到匹配的笔记',"No matching notes found"):ui('这里还没有笔记',"No notes yet"))+'</div>'
   if(!compact&&filter==='inbox'&&!query)html=ui('<p class="inbox-hint">没有指定文件夹的笔记会保存在这里。</p>',"<p class=\"inbox-hint\">Notes without an assigned folder are kept here.</p>")+html
