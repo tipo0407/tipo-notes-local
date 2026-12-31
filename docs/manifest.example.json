@@ -1,0 +1,35 @@
+{
+  "version": 1,
+  "pages": [
+    {
+      "id": "collection",
+      "title": "Mountain letters",
+      "collection": true,
+      "year": 2026,
+      "icon": "📚",
+      "cover": "cover.png",
+      "readingStyle": "essay",
+      "childStyle": "letter",
+      "sortOrder": 1024,
+      "seriesId": "mountain-letters"
+    },
+    {
+      "id": "first",
+      "title": "Morning on the ridge",
+      "parent": "collection",
+      "markdown": "morning.md",
+      "pdf": "morning.pdf",
+      "attachments": ["trail.jpg"],
+      "sortOrder": 1024,
+      "seriesId": "mountain-letters"
+    },
+    {
+      "id": "second",
+      "title": "A quiet evening",
+      "parent": "collection",
+      "markdown": "evening.md",
+      "sortOrder": 2048,
+      "readingStyle": "travel"
+    }
+  ]
+}

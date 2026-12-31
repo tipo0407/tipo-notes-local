@@ -3,3 +3,22 @@
 #form .import-draft{min-height:150px;max-height:45vh;resize:vertical}
 .file-card .file-download:hover{color:var(--ink)}
 #layout.collapsed #listPane [data-do="createMenu"]{display:flex}
+#modal:has(.import-preview){width:min(640px,94vw)}
+.import-preview{min-width:0}
+.import-preview p{margin:.6em 0}
+.import-tree{padding:0;margin:12px 0 0;list-style:none;max-height:48dvh;overflow:auto;border:1px solid var(--line);border-radius:9px}
+.import-tree li{padding:10px 12px 10px calc(12px + min(var(--depth) * 16px, 30%));min-width:0}
+.import-tree li+li{border-top:1px solid var(--line)}
+.import-row-title{display:flex;align-items:baseline;gap:12px;justify-content:space-between}
+.import-row-title>span{min-width:0;overflow-wrap:anywhere;font-weight:550}
+.import-status{flex:none;color:var(--muted);font-size:11px}
+.import-status.conflict,.import-status.duplicate{color:var(--danger)}
+.import-status.same{color:var(--green)}
+.import-assets{display:block;color:var(--muted);overflow-wrap:anywhere;margin-top:3px}
+.import-tree details{margin-top:5px;color:var(--ink2);font-size:12px}
+.import-tree summary{cursor:pointer}
+.import-tree details p{font-size:12px;overflow-wrap:anywhere}
+.import-diff{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;margin-top:8px}
+.import-diff pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:190px;overflow:auto;margin:4px 0;padding:8px;background:var(--side);border:1px solid var(--line);border-radius:6px;font:inherit}
+.import-diff mark{color:var(--ink);background:var(--mint);box-shadow:inset 0 -1px var(--focus)}
+@media(max-width:480px){.import-row-title{flex-wrap:wrap;gap:4px}.import-diff{grid-template-columns:1fr}}

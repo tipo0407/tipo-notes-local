@@ -48,7 +48,7 @@ func TestOfflineEditorAssets(t *testing.T) {
 	s := testLocalServer(t, t.TempDir())
 	for _, path := range []string{
 		"/markdown-it.min.js", "/markdown.js", "/notes.js", "/login.js", "/sync.js", "/files.js",
-		"/imports.js", "/reader.js", "/sunset.js", "/print.js", "/pdf-engine.js", "/pdf-viewer.js",
+		"/imports.js", "/reader.js", "/sunset.js", "/print.js", "/pdf-engine.js", "/pdf-viewer.js", "/pages.css", "/pages.js", "/page-graph.js", "/anthology.css", "/anthology.js",
 		"/notes.css", "/login.css", "/imports.css", "/reader.css", "/pdf-viewer.css",
 	} {
 		req := httptest.NewRequest(http.MethodGet, path, nil)

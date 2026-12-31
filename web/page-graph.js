@@ -1,0 +1,283 @@
+// A projection over the existing note records. Only a note's own parent and
+// position are persisted. No derived contents, paths or copied chapters.
+window.pageGraph = (() => {
+  const key = id => typeof id === 'string' && /^(?!b-|inbox$)[\w-]{1,80}$/.test(id)
+  const validYear = y => Number.isInteger(y) && y >= 1 && y <= 9999
+  let docs = new Map(), parents = new Map(), branches = new Map(), pending = ''
+  const parent = id => parents.get(id) || ''
+  const children = id => (branches.get(id) || []).slice()
+  const roots = () => children('')
+  const isCollection = id => !!docs.get(id)?.collection || !!branches.get(id)?.length
+  const rank = id => Number.isFinite(docs.get(id)?.sortOrder) ? docs.get(id).sortOrder : 0
+  function compare(a,b) {
+    return rank(a)-rank(b) || docs.get(a).created-docs.get(b).created || (a<b?-1:a>b?1:0)
+  }
+  function index(rows) {
+    docs = new Map()
+    parents = new Map()
+    branches = new Map()
+    for (const {id,n} of rows) if (!n.trash && !n.demo) docs.set(id,n)
+    for (const [id,n] of docs) if (docs.has(n.parentPageId) && id!==n.parentPageId) parents.set(id,n.parentPageId)
+    // Offline writers may move two pages under each other. Break just one edge
+    // deterministically in the view. Never discard a document or write on read.
+    const done = new Set()
+    for (const id of parents.keys()) {
+      if (done.has(id)) continue
+      const trail = new Set()
+      for (let k=id;k && !done.has(k);k=parent(k)) {
+        if (trail.has(k)) {
+          let cut=k
+          for (let x=parent(k);x!==k;x=parent(x)) if (x<cut) cut=x
+          parents.delete(cut)
+          break
+        }
+        trail.add(k)
+      }
+      for (const k of trail) done.add(k)
+    }
+    for (const id of docs.keys()) {
+      const p=parent(id)
+      if (!branches.has(p)) branches.set(p,[])
+      branches.get(p).push(id)
+    }
+    for (const ids of branches.values()) ids.sort(compare)
+  }
+  function ancestors(id) {
+    const path=[]
+    for(let k=parent(id);k;k=parent(k)) path.push(k)
+    return path.reverse()
+  }
+  const root = id => ancestors(id)[0] || id
+  function walk(id) {
+    if (!docs.has(id)) return []
+    const out=[], stack=[id]
+    while(stack.length){
+      const k=stack.pop(), sub=branches.get(k)
+      out.push(k)
+      if(sub) for(let i=sub.length-1;i>=0;i--) stack.push(sub[i])
+    }
+    return out
+  }
+  function year(id) {
+    for(let k=id;k;k=parent(k)) if(validYear(docs.get(k)?.year))return docs.get(k).year
+    return null
+  }
+  function style(id) {
+    for(let k=parent(id);k;k=parent(k)) {
+      const value=docs.get(k)?.childStyle
+      if(noteImports.validStyle(value))return value
+    }
+    return ''
+  }
+  function context(id,n) {
+    const y=year(id), path=ancestors(id).map(k=>nameOf(docs.get(k)))
+    return [y,bookPath(keyFor(n)),...path].filter(Boolean).join(' › ')
+  }
+  function label(id,n) {
+    if(!parent(id) && !year(id) && !isCollection(id))return ''
+    const line=esc(context(id,n))
+    return '<span class="page-context ellipsis" title="'+line+'">'+line+'</span>'
+  }
+  function open(id,mode) {
+    const n=get(id)
+    if (!n || n.kind!=='note' || n.trash || composing || unsaved) return false
+    query=$('#search').value=''
+    if(!matches(n,filter))filter=keyFor(n)
+    reveal(keyFor(n))
+    openNote(id)
+    if (current!==id) return false
+    if(mode)window.noteReader?.open(mode)
+    $('#list .row.current')?.scrollIntoView({block:'nearest'})
+    return true
+  }
+  function siblings(p) {
+    return p?children(p):roots().filter(isCollection)
+  }
+  function appendOrder(p) {
+    const list=siblings(p)
+    return list.length?rank(list.at(-1))+1024:1024
+  }
+  function relocate(id,p,before='',folder='') {
+    if (unsaved || composing || pendingImports || !docs.has(id) || (p&&!docs.has(p)))return false
+    if (id===p || (p && ancestors(p).includes(id))) {
+      toast(ui('不能把页面移到自身或其子页面下','A page cannot be moved inside itself or its descendants'))
+      return false
+    }
+    const book=folder || keyFor(p?docs.get(p):docs.get(id))
+    if (!Object.hasOwn(books,book))return false
+    const list=siblings(p).filter(x=>x!==id)
+    const pos=before?list.indexOf(before):list.length
+    if (pos<0)return false
+    const left=pos?rank(list[pos-1]):null, right=pos<list.length?rank(list[pos]):null
+    let order=left===null?(right===null?1024:right-1024):(right===null?left+1024:left+(right-left)/2)
+    // Most reorders change exactly one record. Rebalance just the relevant
+    // siblings when positions coincide or floating-point gaps are exhausted.
+    if(!Number.isFinite(order) || (left!==null && order<=left) || (right!==null && order>=right)){
+      list.splice(pos,0,id)
+      list.forEach((k,i)=>{
+        const value=(i+1)*1024
+        if(k!==id && rank(k)!==value)lib.save(k,{...get(k),sortOrder:value})
+      })
+      order=(pos+1)*1024
+    }
+    const page={...get(id),book,sortOrder:order}
+    if(p)page.parentPageId=p
+    else delete page.parentPageId
+    lib.save(id,page)
+    const subtree=walk(id)
+    for(const child of subtree.slice(1)){
+      const n=get(child)
+      if(n.book!==book)lib.save(child,{...n,book})
+    }
+    if(subtree.includes(current) && books[filter])filter=book
+    reveal(book)
+    draw()
+    return true
+  }
+  function moveFolder(id,book) {
+    if(!docs.has(id))return changeNote(id,{book})
+    return relocate(id,'','',book)
+  }
+  function copySource(n) {
+    const copy={...n}
+    // A manual copy is an independent page, never a target of import undo.
+    for(const field of Object.keys(copy))if(field.startsWith('import')) delete copy[field]
+    delete copy.seriesId
+    if(copy.parentPageId)copy.sortOrder=appendOrder(copy.parentPageId)
+    return copy
+  }
+  const fragment = () => /^#page=([\w-]{1,80})$/.exec(location.hash)?.[1] || ''
+  function link(id) {
+    if (!key(id))return ''
+    return location.origin+location.pathname+'#page='+id
+  }
+  async function copyLink(id) {
+    const url=link(id)
+    if(!url)return
+    try {
+      await navigator.clipboard.writeText(url)
+      toast(ui('已复制页面链接','Page link copied'))
+    }catch{
+      ask(ui('页面链接','Page link'),field(ui('复制此链接','Copy this link'),'url',url,2048,'readonly'),ui('完成','Done'),()=>{})
+      $('#form [name=url]')?.select()
+    }
+  }
+  function follow() {
+    if(!pending || !docs.has(pending) || composing || unsaved)return
+    const id=pending
+    pending=''
+    queueMicrotask(()=>{if(fragment()===id)open(id,'read')})
+  }
+  function start() {
+    const request=()=>{pending=fragment();follow()}
+    window.addEventListener('hashchange',request)
+    document.addEventListener('click',e=>{
+      const anchor=e.target.closest('a[href]')
+      if(!anchor || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey)return
+      const url=new URL(anchor.href,location.href)
+      const id=/^#page=([\w-]{1,80})$/.exec(url.hash)?.[1]
+      if(!id || url.origin!==location.origin || url.pathname!==location.pathname)return
+      e.preventDefault()
+      if(!open(id,'read'))toast(ui('当前笔记库中找不到该页面','Page unavailable in this library'))
+    },true)
+    request()
+  }
+  // Identity travels in native backups, not in the editable note payload.
+  // Existing IDs are never overwritten, even if a new remote row arrives
+  // while the user is viewing the confirmation dialog.
+  function snapshot(id,n) {
+    return {...n,id,book:keyFor(n)}
+  }
+  function backup(id) {
+    if (!noteImportReady() || window.noteReader?.busy()) {
+      toast(ui('请先完成当前操作','Finish the current operation first'))
+      return
+    }
+    const ids=walk(id)
+    if(!ids.length)return
+    const rows=ids.map(k=>snapshot(k,get(k)))
+    delete rows[0].parentPageId
+    const selected=new Set()
+    for(const n of rows) for(let k=n.book;k&&!selected.has(k);k=tree.parent.get(k))selected.add(k)
+    const only=object=>Object.fromEntries(Object.entries(object).filter(([k])=>selected.has(k)))
+    return exportBundle({format:'tipo/notes/2',books:only(books),parents:only(Object.fromEntries(tree.parent)),
+      bookStyles:only(backupBookStyles()),notes:rows},filename(nameOf(get(id))).slice(0,75),true)
+  }
+  function metadata(source,copy) {
+    const {sortOrder,icon,year,cover,childStyle,seriesId}=source
+    if(Number.isFinite(sortOrder))copy.sortOrder=sortOrder
+    if(typeof icon==='string'&&icon.length<=64)copy.icon=icon
+    if(validYear(year))copy.year=year
+    if(rightId(cover)&&copy.files?.some(f=>f.id===cover&&isPhoto(f)))copy.cover=cover
+    if(noteImports.validStyle(childStyle))copy.childStyle=childStyle
+    if(typeof seriesId==='string'&&seriesId.length<=128)copy.seriesId=seriesId
+    if(typeof source.importSourceId==='string'&&source.importSourceId.length<=2400){
+      try{
+        const ids=JSON.parse(source.importSourceId)
+        if(Array.isArray(ids)&&ids.length===2&&ids.every(x=>typeof x==='string'&&/^[^\s\x00-\x1f]{1,200}$/.test(x)))
+          copy.importSourceId=JSON.stringify(ids)
+      }catch{}
+    }
+    for(const flag of ['collection','template'])if(source[flag]===true)copy[flag]=true
+  }
+  function prepareRestore(batch,sources) {
+    const seen=new Set()
+    for(const [i,n] of sources.entries()){
+      const entry=batch[i]
+      if (key(n.id)){
+        if(seen.has(n.id))throw Error('Duplicate page ID')
+        seen.add(n.id)
+        entry.id=n.id
+      }
+      if(key(n.parentPageId))entry.parent=n.parentPageId
+      metadata(n,entry.copy)
+    }
+  }
+  function restore(batch,mapped) {
+    const used=new Set(lib.keys()), remap=new Map(), series=new Map()
+    for (const id of used) {
+      const value=get(id)?.seriesId
+      if(value)series.set(value,null)
+    }
+    for(const item of batch) {
+      const id=item.id
+      item.next=id && !used.has(id) && get(id)===undefined ? id:crypto.randomUUID()
+      used.add(item.next)
+      if(id)remap.set(id,item.next)
+    }
+    function relink(href) {
+      if(!href?.includes('#page='))return href
+      try{
+        const url=new URL(href,location.href)
+        if(url.origin!==location.origin||url.pathname!==location.pathname||url.search)return href
+        const id=url.hash.slice(6)
+        if(url.hash==='#page='+id&&remap.has(id)&&remap.get(id)!==id)return link(remap.get(id))
+      }catch{}
+      return href
+    }
+    for(const {copy,source,parent,next} of batch){
+      copy.book=mapped.get(source)||'inbox'
+      const p=remap.get(parent)
+      if(p && p!==next)copy.parentPageId=p
+      if(series.has(copy.seriesId)){
+        if(!series.get(copy.seriesId))series.set(copy.seriesId,crypto.randomUUID())
+        copy.seriesId=series.get(copy.seriesId)
+      }
+      copy.link=relink(copy.link)
+      if(copy.html.includes('#page=')){
+        const template=document.createElement('template')
+        template.innerHTML=copy.html
+        for(const a of template.content.querySelectorAll('a[href]')){
+          const href=a.getAttribute('href'),replacement=relink(href)
+          if(href!==replacement)a.setAttribute('href',replacement)
+        }
+        copy.html=template.innerHTML
+      }
+      lib.save(next,copy)
+    }
+  }
+  return {index,parent,children,roots,ancestors,walk,root,isCollection,year,style,open,
+    context,label,appendOrder,move:relocate,moveFolder,copySource,link,copyLink,start,follow,
+    snapshot,backup,prepareRestore,restore}
+})()
+

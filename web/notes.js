@@ -416,6 +416,7 @@ function collect(){
   const implicitBooks=Object.keys(legacyBooks).filter(id=>usedBooks.has(id)&&lib.get(id)===undefined)
   books=Object.fromEntries(ids('inbox',savedBooks,implicitBooks).map(id=>[id,get(id).title]))
   tree=folderIndex(books,Object.fromEntries(Object.keys(books).map(id=>[id,get(id).parent])))
+  pageGraph.index(notes)
   tags=ids(notes.filter(x=>!x.n.trash&&showsNote(x.n)).flatMap(x=>x.n.tags))
 }
 function matches(n,f){
@@ -428,10 +429,10 @@ function matches(n,f){
   return f.startsWith('tag:')?n.tags.includes(f.slice(4)):f==='inbox'?keyFor(n)==='inbox':tree.contains(f,keyFor(n))
 }
 function visible(){
-  return notes.filter(({n})=>{
+  return notes.filter(({id,n})=>{
     if(!matches(n,filter))return false
     if(!query)return true
-    const text=[n.title,n.link,tree.path(keyFor(n)),bookPath(keyFor(n)),n.tags.join(' '),...(n.files||[]).map(f=>f.name),summary(n).text].join(' ').toLowerCase()
+    const text=[n.title,n.link,pageGraph.context(id,n),n.tags.join(' '),...(n.files||[]).map(f=>f.name),summary(n).text].join(' ').toLowerCase()
     return query.split(/\s+/).every(word=>text.includes(word))
   }).sort((a,b)=>Number(b.n.pin)-Number(a.n.pin)||Number(!!a.n.demo)-Number(!!b.n.demo)||
     (sort==='name'?nameOf(a.n).localeCompare(nameOf(b.n),language):b.n[sort]-a.n[sort]))
@@ -450,6 +451,7 @@ function drawNav(){
       '<span>'+tagLabel+'</span>'+icon('down')+'</button>'+
       '<div class="taglist" id="sidebarTags"'+(tagsOpen?'':' hidden')+'>'+tags.filter(t=>t!==visibleTag).map(t=>navRow('tag:'+t,'tag',t)).join('')+'</div>'+
       (visibleTag?'<div class="taglist">'+navRow(filter,'tag',visibleTag)+'</div>':''):'')
+  window.notePages?.drawNav()
   if(key)nav.querySelector('[data-'+key+'="'+CSS.escape(active.dataset[key])+'"]')?.focus({preventScroll:true})
 }
 function drawView(){
@@ -474,13 +476,16 @@ function drawList(rows=visible()){
     }
     const heading='<span class="heading">'+esc(nameOf(n))+'</span>'
     html+='<div class="noterow"><button data-id="'+esc(id)+'" aria-haspopup="menu" class="row '+(id===current?'current':'')+'">'
-    if(compact)html+=heading+rowTime(n)
+    if(compact){
+      const path=pageGraph.label(id,n)
+      html+=(path?'<span class="page-caption">'+heading+path+'</span>':heading)+rowTime(n)
+    }
     else{
       const info=summary(n)
       html+='<div class="rowtop">'+heading+
         (n.star?'<span class="star">'+icon('star')+'</span>':'')+(n.link?icon('link'):'')+'</div>'+
         '<div class="snippet"><span>'+esc(info.text.slice(0,128)||n.link||n.files?.[0]?.name||(info.image?ui('图片',"Photo"):ui('暂无内容',"No content")))+'</span>'+(info.image?'<img alt="" src="'+info.image+'">':'')+'</div>'+
-        '<div class="rowend">'+icon(keyFor(n)==='inbox'?'folder':'book')+'<span class="ellipsis">'+esc(bookPath(keyFor(n)))+'</span>'+rowTime(n)+'</div>'
+        '<div class="rowend">'+icon(keyFor(n)==='inbox'?'folder':'book')+'<span class="ellipsis">'+esc(pageGraph.context(id,n))+'</span>'+rowTime(n)+'</div>'
     }
     html+='</button>'+
       '<button class="icon extra" data-note-menu="'+esc(id)+ui('" title="更多操作" aria-label="更多操作" aria-haspopup="menu">',"\" title=\"More actions\" aria-label=\"More actions\" aria-haspopup=\"menu\">")+icon('more')+'</button></div>'
@@ -488,6 +493,7 @@ function drawList(rows=visible()){
   if(!html)html='<div class="empty">'+icon(query?'search':'note')+(query?ui('没有找到匹配的笔记',"No matching notes found"):ui('这里还没有笔记',"No notes yet"))+'</div>'
   if(!compact&&filter==='inbox'&&!query)html=ui('<p class="inbox-hint">没有指定文件夹的笔记会保存在这里。</p>',"<p class=\"inbox-hint\">Notes without an assigned folder are kept here.</p>")+html
   $('#list').innerHTML=html
+  window.notePages?.drawList()
   if(focused){
     const key=active.dataset.noteMenu?'note-menu':'id'
     const next=$('#list [data-'+key+'="'+CSS.escape(focused)+'"]')||$('#list .row.current')
@@ -626,6 +632,11 @@ function meta(){
 function resizeTitle(){ titleField.style.height='auto';titleField.style.height=titleField.scrollHeight+'px' }
 function drawEditor(force=false){
   if(composing||unsaved)return
+  refreshEditor(force)
+  window.notePages?.renderEditor(current,cur())
+  pageGraph.follow()
+}
+function refreshEditor(force){
   const n=cur()
   $('#paper').classList.toggle('blank',!n)
   $('#paper').classList.toggle('trash',!!n?.trash)
@@ -1516,7 +1527,7 @@ function askBook(id='',noteToMove='',parent=''){
     const book=id||'b-'+crypto.randomUUID()
     lib.save(book,{...get(book),kind:'book',title,parent:p})
     collect();reveal(book)
-    if(noteToMove){if(noteToMove===current&&books[filter])filter=book;changeNote(noteToMove,{book})}
+    if(noteToMove){if(noteToMove===current&&books[filter])filter=book;pageGraph.moveFolder(noteToMove,book)}
     else if(!id)navigate(book)
     else draw()
     $('#nav .selected')?.scrollIntoView({block:'nearest'})
@@ -1568,7 +1579,7 @@ function backup(){
   if(!lib.ready||unsaved||composing||updateLocked||locking||pendingPicker||pendingImports||pendingAdds||pendingExports){
     toast(ui('请先完成当前编辑或文件操作，再导出备份。','Finish the edit or file operation before exporting.'));return
   }
-  const data={format:'tipo/notes/2',books,parents:Object.fromEntries(tree.parent),bookStyles:backupBookStyles(),notes:notes.filter(x=>!x.n.demo).map(({n})=>({...n,book:keyFor(n)}))}
+  const data={format:'tipo/notes/2',books,parents:Object.fromEntries(tree.parent),bookStyles:backupBookStyles(),notes:notes.filter(x=>!x.n.demo).map(({id,n})=>pageGraph.snapshot(id,n))}
   return exportBundle(data,ui('拾页本地版','Tipo Notes Local')+'-'+new Date().toISOString().slice(0,10))
 }
 let pendingImports=0, pendingExports=0
@@ -1602,6 +1613,7 @@ async function restore(file) {
       if(Number.isSafeInteger(n.updated)&&n.updated>=0)copy.updated=n.updated
       return {copy,source:n.book}
     })
+    pageGraph.prepareRestore(batch,data.notes)
     let confirmed=false
     ask(ui('导入备份',"Import backup"),ui('<p>恢复 ',"<p>Restore ")+imported.order.length+ui(' 个文件夹和 '," folders and ")+batch.length+ui(' 篇笔记、'," notes, with ")+assets.length+ui(' 个原件。相同路径的文件夹将合并，笔记始终新增。</p>'," originals. Folders at the same path will be merged. Notes will be added as new items.</p>"),ui('导入',"Import"),()=>{
       confirmed=true
@@ -1633,9 +1645,7 @@ async function commitImport(imported,names,batch,assets,bookStyles) {
       if(style.readingStyle&&!noteImports.validStyle(existing?.readingStyle))lib.save(id,{...existing,...style})
       mapped.set(k,id)
     }
-    for(const {copy,source} of batch){
-      copy.book=mapped.get(source)||'inbox';lib.save(crypto.randomUUID(),copy)
-    }
+    pageGraph.restore(batch,mapped)
     navigate('all')
     if(await lib.flush())toast(ui('已导入 ',"Imported ")+batch.length+ui(' 篇笔记'," notes"))
     else toast(ui('导入仍有未保存内容，请保留窗口并重试保存。',"Some imported items are pending. Keep this window open and retry saving."))
@@ -2170,9 +2180,9 @@ async function addFiles(list){
 // images never have to pass through a single base64 string.
 const magic='TIPONOTES/3\n'
 const originals=docs=>[...new Map(docs.flatMap(n=>(n.files||[]).map(f=>[f.id,f]))).values()]
-async function exportBundle(data,name){
+async function exportBundle(data,name,forceBundle=false){
   const all=originals(data.notes)
-  if(!all.length)return download(name+'.json',JSON.stringify(data),'application/json')
+  if(!all.length&&!forceBundle)return download(name+'.json',JSON.stringify(data),'application/json')
   pendingExports++
   try{
     const meta=new Blob([JSON.stringify(data)]),parts=[magic+String(meta.size).padStart(12,'0')+'\n',meta]
@@ -2227,7 +2237,7 @@ function moveNoteMenu(anchor,target,point){
     if(!Object.hasOwn(books,k)){toast(ui('文件夹已更新，请重新选择',"Folder changed. Select again."));return}
     if(keyFor(latest)===k)return
     if(target===current&&books[filter])filter=k
-    reveal(k);changeNote(target,{book:k})
+    reveal(k);pageGraph.moveFolder(target,k)
   }]),null,['plus',ui('新建文件夹',"New folder"),()=>askBook('',target,tree.parent.has(filter)?filter:'')]],point)
 }
 function editNoteTags(target){
@@ -2265,7 +2275,7 @@ function purgeNote(target){
 }
 function copyNote(target){
   const n=availableNote(target)
-  if(n)create({...n,demo:false,title:(nameOf(n)+ui(' · 副本'," · Copy")).slice(0,300),pin:false,created:Date.now(),updated:Date.now()})
+  if(n)create({...pageGraph.copySource(n),demo:false,title:(nameOf(n)+ui(' · 副本'," · Copy")).slice(0,300),pin:false,created:Date.now(),updated:Date.now()})
 }
 function editNoteSource(target){
   const n=availableNote(target)
@@ -2282,7 +2292,7 @@ function editNoteSource(target){
 function exportNote(target){
   const n=availableNote(target)
   if(!n)return
-  if(n.files?.length)exportBundle({format:'tipo/notes/2',books,parents:Object.fromEntries(tree.parent),bookStyles:backupBookStyles(),notes:[n]},filename(nameOf(n)).slice(0,75))
+  if(n.files?.length)exportBundle({format:'tipo/notes/2',books,parents:Object.fromEntries(tree.parent),bookStyles:backupBookStyles(),notes:[pageGraph.snapshot(target,n)]},filename(nameOf(n)).slice(0,75))
   else download(nameOf(n).replace(/[/:]/g,'-').slice(0,80)+'.html','<!doctype html><html lang="zh-CN"><meta charset="UTF-8"><title>'+esc(nameOf(n))+'</title><style>body{max-width:760px;margin:50px auto;font:17px/1.8 system-ui;padding:0 20px;white-space:pre-wrap}img{max-width:100%}blockquote{border-left:3px solid #75a08a;padding-left:15px}</style><h1>'+esc(nameOf(n))+'</h1>'+(n.link?'<p>'+esc(n.link)+'</p>':'')+clean(n.html,true)+'</html>','text/html')
 }
 function noteDetails(target){
@@ -2306,11 +2316,29 @@ function noteMenu(anchor,target,point){
     ['star',n.star?ui('取消星标',"Unstar"):ui('添加星标',"Star"),()=>toggleNote(target,'star',!n.star)],null,
     ['tag',ui('编辑标签',"Edit tags"),()=>editNoteTags(target)],['copy',ui('创建副本',"Create copy"),()=>copyNote(target)],
     ['link',n.link?ui('编辑来源',"Edit source"):ui('添加来源',"Add source"),()=>editNoteSource(target)],
+    ...(!n.demo?[
+      ...pageActions(target,anchor),
+      null
+    ]:[]),
     ['appearance',ui('阅读样式','Reading style'),()=>{if(target!==current)openNote(target);if(current===target)window.noteReader?.style(anchor,null)}],
     ['download',ui('导出 PDF','Export PDF'),()=>{if(target!==current)openNote(target);if(current===target)window.noteReader?.print()}],
     ['download',n.files?.length?ui('导出笔记与附件',"Export note and attachments"):ui('导出这篇笔记',"Export this note"),()=>exportNote(target)],
     ['clock',ui('笔记详情',"Note details"),()=>noteDetails(target)],null,
     ['trash',ui('移到废纸篓',"Move to Trash"),()=>trashNote(target),'danger']],point)
+}
+function pageActions(target,anchor) {
+  const [child,...manage]=notePages.menuItems(target,anchor)
+  return [
+    child,
+    ['book',ui('页面与模板','Page and templates'),()=>menu(anchor,[
+      ...manage,
+      ['upload',ui('导入为子页面…','Import as subpages…'),()=>noteImports.openPicker(target)]
+    ])],
+    ['link',ui('复制页面链接','Copy page link'),()=>pageGraph.copyLink(target)],
+    ...(pageGraph.isCollection(target)||pageGraph.parent(target)?[
+      ['book',ui('文集阅读与导出','Read or export collection'),()=>anthology.menu(anchor,pageGraph.isCollection(target)?target:pageGraph.root(target))]
+    ]:[])
+  ]
 }
 function folderMenu(anchor,id,point){
   if(!tree.parent.has(id))return
@@ -2328,7 +2356,10 @@ function act(action,anchor) {
   const [cmd,id]=action.split(':')
   switch(cmd){
     case 'new': create();break
-    case 'createMenu':menu(anchor,[['note',ui('空白笔记',"Blank note"),()=>create(),'', '⌘ N'],['link',ui('收录网页',"Clip web page"),()=>clip(),'', clipShortcut],['note',ui('粘贴文稿…','Paste document…'),noteImports.pasteDraft],['upload',ui('导入文稿、PDF 或备份…','Import documents, PDFs or backup…'),()=>noteImports.openPicker()]])
+    case 'createMenu':menu(anchor,[['note',ui('空白笔记',"Blank note"),()=>create(),'', '⌘ N'],
+      ...(window.notePages?.createItems(anchor)||[]),
+      ['link',ui('收录网页',"Clip web page"),()=>clip(),'', clipShortcut],['note',ui('粘贴文稿…','Paste document…'),noteImports.pasteDraft],['upload',ui('导入文稿、PDF 或备份…','Import documents, PDFs or backup…'),()=>noteImports.openPicker()],
+      ...(noteImports.hasUndo?.()?[['undo',ui('撤销上次导入','Undo last import'),()=>noteImports.undoLastImport()]]:[])])
       break
     case 'clip':clip();break
     case 'type':menu(anchor,[['note',ui('正文',"Body"),()=>format('formatBlock','<div>')],['bold',ui('标题',"Heading"),()=>format('formatBlock','<h2>')],['bold',ui('小标题',"Subheading"),()=>format('formatBlock','<h3>')],['quote',ui('引用',"Quote"),()=>format('formatBlock','<blockquote>')],['code',ui('代码块',"Code block"),()=>format('formatBlock','<pre>')]])
@@ -2598,7 +2629,7 @@ editor.ondrop=e=>{
   const range=dropEditorRange(e)
   if(e.dataTransfer.files.length){
     const files=Array.from(e.dataTransfer.files)
-    if(files.length>1&&files.every(noteImports.isDocument))noteImports.importFiles(files)
+    if(noteImports.isImportBatch?.(files)||files.length>1&&files.every(noteImports.isDocument))noteImports.importFiles(files)
     else addTransferredFiles(files,range)
   }else insertTransferredText(e.dataTransfer,range)
 }
@@ -2768,4 +2799,5 @@ lib.error=(message,undo)=>toast(localStatus(message),undo)
 document.execCommand('defaultParagraphSeparator',false,'div')
 notifyLanguage()
 signal()
+pageGraph.start()
 lib.init().catch(()=>{lib.setStatus('存储不可用');toast(ui('无法打开本机笔记库，请检查本机服务。',"Cannot open the local library. Check the local service."))})

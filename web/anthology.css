@@ -1,0 +1,60 @@
+/* The collection is a live view of the actual pages. */
+.anthology-reading{min-height:100%;width:100%}
+.anthology-toolbar{justify-content:space-between}
+.anthology-button{display:inline-flex;align-items:center;justify-content:flex-start;gap:6px;max-width:100%;padding:6px 9px;border-radius:6px;color:var(--muted);font:500 12px/1.45 var(--sans);white-space:normal;text-align:start;overflow-wrap:anywhere;cursor:pointer}
+.anthology-button:hover{color:var(--ink);background:var(--mint)}
+.anthology-button:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+.anthology-button svg{flex:none;width:15px;height:15px}
+.anthology-opening.reader-sheet{min-height:0;padding:clamp(40px,7vw,90px) var(--reader-gutter) clamp(40px,8vw,86px)}
+.anthology-cover{display:block;height:auto;overflow-wrap:anywhere;text-align:center;margin:0 auto;max-width:100%;padding:0 0 2.6em}
+.anthology-cover .anthology-art{display:block;max-width:100%;max-height:340px;margin:0 auto 2em;border-radius:2px;object-fit:contain}
+.anthology-cover .anthology-art:not([data-reader-state=ready]){width:100%;height:100px;border:1px dashed var(--reader-rule);color:var(--reader-muted)}
+.anthology-cover .anthology-art[data-reader-state=error]{cursor:pointer}
+.anthology-cover .anthology-icon{display:block;font-size:34px;line-height:1.5;margin:0 auto .45em}
+.anthology-cover .anthology-title{font:620 clamp(30px,4.4vw,55px)/1.23 var(--reader-serif);white-space:pre-wrap}
+.anthology-cover .anthology-meta{margin:1.25em 0 0;font-size:.8em;letter-spacing:.04em;color:var(--reader-muted)}
+.anthology-toc{display:block;height:auto;min-height:0;overflow:visible;padding:0 0 1em}
+.anthology-toc h2{font:620 1.32em/1.4 var(--reader-serif);margin:0 0 .7em;border-bottom:1px solid var(--reader-rule);padding-bottom:.5em}
+.anthology-toc ol{padding-inline-start:1.5em;margin:.3em 0 .45em}
+.anthology-toc li{padding:.22em 0;line-height:1.6}
+.anthology-toc li::marker{color:var(--reader-muted);font-variant-numeric:tabular-nums;font-size:.84em}
+.anthology-toc .anthology-button,.anthology-toc-label{font:inherit;display:inline-block;padding:.1em .35em;color:var(--reader-ink);vertical-align:baseline}
+.anthology-toc .anthology-button:hover{background:var(--reader-tint);color:var(--reader-accent)}
+.anthology-chapter.reader-sheet{min-height:0;border-top:1px solid var(--reader-rule);scroll-margin-top:42px;outline-offset:-2px}
+.anthology-adjacent{display:flex;justify-content:center;align-items:baseline;gap:6px;flex-wrap:wrap;border-top:1px solid var(--reader-rule);padding:14px 0 0;margin-top:3em;height:auto;min-height:0;overflow:visible}
+.anthology-adjacent .anthology-button{color:var(--reader-muted);max-width:min(100%,300px)}
+.anthology-adjacent .anthology-button:hover{color:var(--reader-ink);background:var(--reader-tint)}
+@container (max-width:420px){
+  .anthology-toolbar .anthology-button{padding:5px 6px}
+  .anthology-cover .anthology-art{max-height:220px}
+  .anthology-adjacent{justify-content:flex-start}
+  .anthology-reading .anthology-opening.reader-sheet{padding-block:32px}
+  .reader-chrome .anthology-button span{font-size:11px}
+}
+@container (max-width:315px){
+  .reader-chrome:has(.anthology-button) .reader-action span{display:none}
+}
+@page anthology {
+  size:A4;
+  margin:15mm 17mm 18mm;
+  @bottom-center { content: counter(page); color:#555; font-size:9pt; }
+}
+@page anthology-native { size:A4; margin:15mm 17mm 16mm; }
+@media print{
+  #notePrint .anthology-print{page:anthology}
+  #notePrint[data-native=true] .anthology-print{page:anthology-native}
+  #notePrint .anthology-print .anthology-opening{padding:0!important}
+  #notePrint .anthology-print .anthology-cover{min-height:220mm;display:flex;flex-direction:column;justify-content:center;align-items:center;padding:0 0 8mm;page-break-after:always;break-after:page}
+  #notePrint .anthology-cover .anthology-art{max-height:110mm;max-width:100%;margin:0 auto 15mm}
+  #notePrint .anthology-cover .anthology-title{font-size:34pt;line-height:1.3}
+  #notePrint .anthology-cover .anthology-meta{color:#5a625e;font-size:11pt}
+  #notePrint .anthology-toc{padding-top:8mm}
+  #notePrint .anthology-toc h2{font-size:22pt;margin-bottom:8mm}
+  #notePrint .anthology-toc li{break-inside:avoid;page-break-inside:avoid}
+  #notePrint .anthology-chapter{page-break-before:always;break-before:page;border:0}
+  #notePrint .anthology-chapter.reader-annual .reader-heading{display:block;min-height:0;margin:0 0 8mm;padding:0 0 4mm;break-after:avoid;page-break-after:avoid}
+  #notePrint .anthology-chapter.reader-annual .reader-heading:before{margin:0 0 8mm}
+  #notePrint .anthology-chapter.reader-annual .reader-sunset{width:100%;margin:5mm 0 0;max-height:45mm}
+  #notePrint .anthology-chapter.reader-annual .reader-title{font-size:30pt}
+  #notePrint .anthology-adjacent,#notePrint .anthology-toolbar{display:none!important}
+}

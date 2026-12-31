@@ -647,3 +647,9 @@ article:has(#photos:not([hidden])) #editor{min-height:70px;flex:none}
   .mark-tools [data-mark-color]{min-width:30px;min-height:36px;padding:4px}
   #photoMarkPanel{gap:7px}
 }
+
+/* Keep everyday rows compact. Only pages with hierarchy gain a path line. */
+#listPane.is-compact .row:has(.page-caption){height:auto;min-height:48px;padding-block:6px}
+.page-caption{min-width:0;display:grid;flex:1;gap:1px}
+.page-caption .heading,.page-caption .page-context{display:block;max-width:100%;min-width:0}
+.page-caption .page-context{font-size:max(11px,calc(var(--size-list) - 3px));line-height:1.35;color:var(--muted);font-weight:400}

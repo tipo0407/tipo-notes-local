@@ -1,4 +1,4 @@
-# Tipo Notes Local 1.5.0
+# Tipo Notes Local 1.6.0
 
 [简体中文](README.md) · [Get the latest release](https://github.com/tipo0407/tipo-notes-local/releases/latest)
 
@@ -19,6 +19,16 @@ A document body can be up to 16 MiB. A PDF or other attachment can be up to 256 
 ![Fictional reading view and styled PDF example](docs/reading.png)
 
 ![Fictional phone-sized reading example](docs/phone.png)
+
+## Pages and collections
+
+Version 1.6.0 adds a page tree for long-form work. Create an empty collection, add pages and subpages, and drag them to arrange the hierarchy. Mark a page as a template to copy its structure into a new year. The copy keeps titles, hierarchy, order, and styles, with empty bodies and attachments. Years can be inherited down the tree, and a reading style can be set as the default for child pages. Page links work in a page that has opened the same local notes library.
+
+A collection offers Contents, Read this page, and Read all pages continuously. Export it as a styled PDF, Markdown, or a full backup with page hierarchy and attachments. Batch import of Markdown, text, PDFs, images, or a manifest shows new items, duplicates, existing items, and conflict copies for review before confirmation. Undoing the last batch moves unchanged pages to Trash. It keeps edited pages and parents with new subpages. Native full backups use a separate restore confirmation and protect against existing page ID conflicts, so they do not use batch preview or undo. Markdown exports embed images and list other attachments by name. Use a native full backup to preserve non-image originals. Review the preview, file assignments, and PDF layout yourself.
+
+Use `manifest.json` to describe pages, parent-child relationships, styles, and attachments. File references are relative to the manifest’s directory. Different page IDs may have the same sibling title and will import as separate pages. Start with the [manifest example](docs/manifest.example.json).
+
+![Fictional desktop page tree and collection contents](docs/collections.png)
 
 ## Downloads
 

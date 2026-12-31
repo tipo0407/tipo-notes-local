@@ -2,6 +2,7 @@ import AppKit
 import WebKit
 import UniformTypeIdentifiers
 import PDFKit
+import CoreText
 
 /// Only an explicit user-selected destination is writable. Render into a
 /// temporary PDF first so a failed WebKit print cannot destroy an older file.
@@ -23,14 +24,15 @@ import PDFKit
         panel.beginSheetModal(for: window) { response in
             guard response == .OK, let url = panel.url else { finish("cancelled"); return }
             view.callAsyncJavaScript("""
-                return !document.body.classList.contains('locked') &&
-                  !!document.getElementById('notePrint') && window.noteReader?.busy() === true
+                const host = document.getElementById('notePrint')
+                if (document.body.classList.contains('locked') || !host || window.noteReader?.busy() !== true) return ''
+                return host.dataset.anthology === 'true' ? 'anthology' : 'note'
                 """, arguments: [:], in: nil, in: .page) { result in
-                guard case let .success(allowed) = result, allowed as? Bool == true,
+                guard case let .success(allowed) = result, let kind = allowed as? String, ["anthology","note"].contains(kind),
                       !view.isLoading else { finish("failed"); return }
                 Task { @MainActor in
                     do {
-                        try await render(view, to: url)
+                        try await render(view, to: url, numbered: kind == "anthology")
                         finish("saved")
                     } catch { finish("failed") }
                 }
@@ -55,7 +57,7 @@ import PDFKit
         }
     }
 
-    static func render(_ view: WKWebView, to destination: URL) async throws {
+    static func render(_ view: WKWebView, to destination: URL, numbered: Bool = false) async throws {
         guard let window = view.window else { throw CocoaError(.fileWriteUnknown) }
         // WebKit printing must begin outside a JavaScript reply callback.
         await Task.yield()
@@ -83,6 +85,45 @@ import PDFKit
               let pdf = PDFDocument(url: url), pdf.pageCount > 0 else {
             throw CocoaError(.fileWriteUnknown)
         }
-        try Data(contentsOf: url).write(to: destination, options: .atomic)
+        if numbered {
+            let pagination = dir.appendingPathComponent("numbered.pdf")
+            try addPageNumbers(from: url, to: pagination)
+            try Data(contentsOf: pagination).write(to: destination, options: .atomic)
+        } else {
+            try Data(contentsOf: url).write(to: destination, options: .atomic)
+        }
+    }
+
+    // Draw page numbers in the existing bottom print margin as actual PDF text.
+    // The Quartz page copy preserves the vector content of the WebKit PDF.
+    static func addPageNumbers(from source: URL, to target: URL) throws {
+        guard let document = CGPDFDocument(source as CFURL), document.numberOfPages > 0,
+              let first = document.page(at: 1) else { throw CocoaError(.fileReadCorruptFile) }
+        var firstBox = first.getBoxRect(.mediaBox)
+        guard let context = CGContext(target as CFURL, mediaBox: &firstBox, nil) else {
+            throw CocoaError(.fileWriteUnknown)
+        }
+        let font = CTFontCreateWithName("Helvetica" as CFString, 9, nil)
+        let attributes: [NSAttributedString.Key:Any] = [
+            NSAttributedString.Key(kCTFontAttributeName as String): font,
+            NSAttributedString.Key(kCTForegroundColorAttributeName as String): CGColor(gray: 0.32, alpha: 1)
+        ]
+        for number in 1...document.numberOfPages {
+            guard let page = document.page(at: number) else { throw CocoaError(.fileReadCorruptFile) }
+            var box = page.getBoxRect(.mediaBox)
+            let mediaBox = Data(bytes: &box, count: MemoryLayout<CGRect>.size)
+            context.beginPDFPage([kCGPDFContextMediaBox as String: mediaBox] as CFDictionary)
+            context.saveGState()
+            context.concatenate(page.getDrawingTransform(.mediaBox, rect: box, rotate: 0, preserveAspectRatio: true))
+            context.drawPDFPage(page)
+            context.restoreGState()
+            let line = CTLineCreateWithAttributedString(NSAttributedString(string: String(number), attributes: attributes))
+            let width = CTLineGetTypographicBounds(line, nil, nil, nil)
+            context.textMatrix = .identity
+            context.textPosition = CGPoint(x: box.midX - width/2, y: box.minY + 14)
+            CTLineDraw(line, context)
+            context.endPDFPage()
+        }
+        context.closePDF()
     }
 }

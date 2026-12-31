@@ -11,6 +11,8 @@
   const modes = [
     ['original', 'note', '原版', 'Original'],
     ['read', 'book', '阅读', 'Read'],
+    ['contents', 'folder', '目录', 'Contents'],
+    ['continuous', 'note', '连续阅读', 'Continuous'],
     ['edit', 'edit', '编辑', 'Edit']
   ]
   const inkNames = ['black', 'white', 'red', 'orange', 'pink', 'brown', 'green', 'teal', 'blue', 'purple', 'gray']
@@ -45,13 +47,15 @@
   }
   function defaultMode(n) {
     const pdf = pdfIndices(n)
+    if (window.pageGraph?.isCollection(current) && !n.trash) return 'read'
     if (!pdf.length) return n.trash ? 'read' : 'edit'
     if (!hasBody(n)) return 'original'
     const remembered = choices.get(current)
     return remembered && (!n.trash || remembered.mode !== 'edit') ? remembered.mode : n.trash ? 'read' : 'edit'
   }
-  function effectiveStyle(n) {
-    return validStyle(n.readingStyle) ? n.readingStyle : folderStyle(n.book)
+  function effectiveStyle(n, id = current) {
+    const inherited = window.pageGraph?.style(id)
+    return validStyle(n.readingStyle) ? n.readingStyle : validStyle(inherited) ? inherited : folderStyle(n.book)
   }
   function dateValue(n) {
     for (const value of [n.created, n.updated]) {
@@ -88,7 +92,11 @@
       return
     }
     const buttons = n.trash ? modes.slice(0, 2) : modes
-    const available = buttons.filter(([mode]) => mode !== 'original' || pdfIndices(n).length)
+    const available = buttons.filter(([mode]) => {
+      if (mode === 'original') return pdfIndices(n).length
+      if (mode === 'contents' || mode === 'continuous') return !!window.anthology && window.pageGraph?.isCollection(current)
+      return true
+    })
     const key = language + ':' + available.map(m => m[0]).join(',')
     if (modeGroup.dataset.key !== key) {
       modeGroup.dataset.key = key
@@ -134,11 +142,13 @@
       title: n.title, html: n.html, date: n.created || n.updated, link: n.link,
       template: effectiveStyle(n), language,
       tags: JSON.stringify(n.tags || []),
-      files: JSON.stringify(n.files || [])
+      files: JSON.stringify(n.files || []),
+      pageKey: window.notePages?.readerKey(current,n),
+      anthologyKey: window.anthology?.navigationKey(current)
     }
   }
   function sameKey(a, b) {
-    return !!a && Object.keys(b).every(key => a[key] === b[key])
+    return !!a && Object.keys(b).every(key => key === 'collectionKey' ? window.anthology.sameKey(a[key], b[key]) : a[key] === b[key])
   }
   function updateOriginal(n) {
     const indices = pdfIndices(n)
@@ -161,6 +171,7 @@
       originalFileId = ''
       clearView()
       controls(null)
+      window.anthology?.reset()
       if (job) {
         job.session.dispose()
         job.host.remove()
@@ -176,6 +187,7 @@
     }
     updateOriginal(n)
     if (selectedMode === 'edit' && n.trash) selectedMode = 'read'
+    if (['contents','continuous'].includes(selectedMode) && !window.pageGraph?.isCollection(current)) selectedMode = 'read'
     if (pdfIndices(n).length && hasBody(n)) choices.set(current, {mode: selectedMode, index: selectedFile})
     else choices.delete(current)
     controls(n)
@@ -183,12 +195,13 @@
       if (view || rendered) clearView()
       return
     }
-    const key = selectedMode === 'read' ? readKey(n) : {
+    const combined = selectedMode === 'contents' || selectedMode === 'continuous'
+    const key = combined ? {id: current, mode: selectedMode, language, collectionKey: window.anthology.key(current)} : selectedMode === 'read' ? readKey(n) : {
       id: current, mode: 'original', file: selectedFile,
       files: JSON.stringify(n.files || []), language
     }
     if (sameKey(rendered, key) && view?.root.isConnected) return
-    const priorY = rendered?.id === current && selectedMode === 'read' && rendered.template === key.template ? $('#scroll').scrollTop : 0
+    const priorY = rendered?.id === current && (combined && rendered.mode === selectedMode || selectedMode === 'read' && rendered.template === key.template) ? $('#scroll').scrollTop : 0
     clearView()
     const wrapper = node('div', 'reader-host')
     wrapper.id = 'noteReader'
@@ -196,8 +209,14 @@
     $('#scroll').append(wrapper)
     $('#paper').dataset.readerMode = selectedMode
     $('#scroll').firstElementChild.setAttribute('inert', '')
-    if (selectedMode === 'read') {
-      const session = makeDocument(n, false)
+    if (combined) {
+      const session = window.anthology.mount(current, selectedMode)
+      wrapper.append(session.root)
+      view = {root: wrapper, dispose: session.dispose}
+      session.start()
+      $('#scroll').scrollTop = priorY
+    } else if (selectedMode === 'read') {
+      const session = makeDocument(n, false, current)
       wrapper.append(session.root)
       const chrome = node('div', 'reader-chrome')
       const choose = makeAction(ui('阅读模板', 'Reading template') + ' · ' + styleLabel(key.template), 'appearance', b => style(b, null), styleLabel(key.template))
@@ -206,7 +225,9 @@
       if (!n.trash) chrome.append(choose)
       chrome.append(makeAction(ui('导出排版 PDF', 'Export styled PDF'), 'download', print, ui('导出 PDF', 'Export PDF')))
       wrapper.prepend(chrome)
-      view = {root: wrapper, dispose: session.dispose}
+      const disposePages = window.notePages?.renderReader(current, n, session.root)
+      window.anthology?.addNavigation(current, session.root, chrome)
+      view = {root: wrapper, dispose: () => {session.dispose(); if (typeof disposePages === 'function') disposePages()}}
       session.start()
       $('#scroll').scrollTop = priorY
     } else {
@@ -239,7 +260,7 @@
     const n = cur()
     if (!n || n.kind !== 'note') return
     if (mode === 'reading') mode = 'read'
-    if (!modes.some(item => item[0] === mode) || mode === 'edit' && n.trash) return
+    if (!modes.some(item => item[0] === mode) || mode === 'edit' && n.trash || ['contents','continuous'].includes(mode) && (!window.anthology || !window.pageGraph?.isCollection(current))) return
     if (noteId !== current) sync(n)
     if (mode === 'original') {
       const indices = pdfIndices(n)
@@ -270,7 +291,8 @@
     const target = isFolder ? bookId : current
     const item = isFolder ? get(target) : cur()
     if (!item || item.trash || isFolder && (target === 'inbox' || item.kind !== 'book')) return
-    const inherited = isFolder ? folderStyle(item.parent) : folderStyle(item.book)
+    const parentStyle = !isFolder && window.pageGraph?.style(target)
+    const inherited = isFolder ? folderStyle(item.parent) : validStyle(parentStyle) ? parentStyle : folderStyle(item.book)
     const own = validStyle(item.readingStyle) ? item.readingStyle : ''
     const set = value => {
       const latest = get(target)
@@ -287,7 +309,7 @@
       }
     }
     menu(anchor, [
-      [own ? 'folder' : 'check', ui('继承文件夹模板', 'Inherit folder template') + ' · ' + styleLabel(inherited), () => set('')],
+      [own ? 'folder' : 'check', ui('继承默认模板', 'Inherit default template') + ' · ' + styleLabel(inherited), () => set('')],
       null,
       ...Object.keys(styles).map(value => [own === value ? 'check' : 'book', styleLabel(value), () => set(value)])
     ])
@@ -370,8 +392,8 @@
     toc.append(list)
     return toc
   }
-  function makeDocument(n, forPrint) {
-    const template = effectiveStyle(n)
+  function makeDocument(n, forPrint, id = current, skipCover = false) {
+    const template = effectiveStyle(n, id)
     const root = node('section', 'reader-sheet reader-' + template)
     const header = node('div', 'reader-heading')
     const date = dateValue(n)
@@ -389,7 +411,7 @@
     mapColors(body)
     let sunset
     if (template === 'annual') {
-      const year = /(?:^|[^\d])((?:19|20)\d{2})(?:[^\d]|$)/.exec(n.title)?.[1] || date?.getFullYear()
+      const year = window.pageGraph?.year(id) || /(?:^|[^\d])((?:19|20)\d{2})(?:[^\d]|$)/.exec(n.title)?.[1] || date?.getFullYear()
       if (year) header.append(node('div', 'reader-annual-year', String(year)))
       if (title.textContent.length > 50) title.classList.add('reader-title-compact')
       if (title.textContent.length > 120) title.classList.add('reader-title-very-long')
@@ -454,7 +476,7 @@
       usedPhotos.add(match.index)
     }
     photos.forEach((file, index) => {
-      if (usedPhotos.has(index)) return
+      if (usedPhotos.has(index) || skipCover && n.cover === file.id) return
       const figure = node('figure', 'reader-photo')
       const img = node('img')
       img.dataset.file = file.id
@@ -486,7 +508,11 @@
         const b = node('button', '', label)
         b.type = 'button'
         b.title = label
-        b.onclick = () => isPDF(file) ? open('original', index) : getFile(file)
+        b.onclick = () => {
+          if (!isPDF(file)) return getFile(file)
+          if (id !== current) window.pageGraph?.open(id, 'read')
+          if (id === current) open('original', index)
+        }
         item.append(b)
         list.append(item)
       }
@@ -648,7 +674,7 @@
   }
   async function print() {
     const n = cur()
-    if (!n || job || typeof composing !== 'undefined' && composing || typeof unsaved !== 'undefined' && unsaved) return
+    if (!n || job || window.anthology?.busy() || typeof composing !== 'undefined' && composing || typeof unsaved !== 'undefined' && unsaved) return
     const title = nameOf(n), session = makeDocument(n, true)
     const host = node('div', 'reader-print-host')
     host.id = 'notePrint'
@@ -680,5 +706,6 @@
     }
   }
   function reset() { choices.clear(); sync(null) }
-  window.noteReader = {sync, open, style, print, reset, busy: () => !!job}
+  window.noteReader = {sync, open, style, print, reset, makeDocument, imageSession,
+    effectiveStyle, mode: () => selectedMode, busy: () => !!job || !!window.anthology?.busy()}
 })()

@@ -68,6 +68,62 @@ func testRead(t *testing.T, s *Store, since int64) ([]storeRow, bool) {
 	return reply.Changes, reply.More
 }
 
+func TestStoreEncryptedPageHierarchyPersistsAfterReopen(t *testing.T) {
+	s, dir, key := testStore(t)
+	parent := map[string]any{
+		"kind": "note", "title": "虚构文集", "html": "<p>虚构首页</p>", "book": "inbox",
+		"created": 1, "updated": 1, "tags": []string{}, "pin": false, "star": false, "trash": false,
+		"parentPageId": "", "sortOrder": 1024, "year": 2026, "icon": "📚",
+		"readingStyle": "essay", "childStyle": "letter", "collection": true,
+	}
+	child := map[string]any{
+		"kind": "note", "title": "虚构子页", "html": "<p>虚构正文</p>", "book": "inbox",
+		"created": 2, "updated": 2, "tags": []string{}, "pin": false, "star": false, "trash": false,
+		"parentPageId": "collection", "sortOrder": 2048, "year": 2026, "icon": "✦",
+		"cover": "cover-id", "readingStyle": "letter",
+	}
+	if seq := testSave(t, s, "collection", "collection-create", 0, parent, 200); seq != 1 {
+		t.Fatal("unexpected collection sequence")
+	}
+	if seq := testSave(t, s, "chapter", "chapter-create", 0, child, 200); seq != 2 {
+		t.Fatal("unexpected child sequence")
+	}
+	// Reopen with the same key and verify the encrypted documents retain metadata.
+	var err error
+	s, err = openStore(dir, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows, more := testRead(t, s, 0)
+	if more || len(rows) != 2 {
+		t.Fatal("page hierarchy was not restored")
+	}
+	var got map[string]any
+	if err := json.Unmarshal(rows[1].Doc, &got); err != nil {
+		t.Fatal(err)
+	}
+	for field, want := range map[string]any{"parentPageId": "collection", "sortOrder": float64(2048), "year": float64(2026), "icon": "✦", "cover": "cover-id", "readingStyle": "letter"} {
+		if got[field] != want {
+			t.Fatalf("child field %s = %v, want %v", field, got[field], want)
+		}
+	}
+	child["html"] = "<p>更新后的虚构正文</p>"
+	child["updated"] = 3
+	if seq := testSave(t, s, "chapter", "chapter-edit", rows[1].Seq, child, 200); seq != 3 {
+		t.Fatal("incremental child edit failed")
+	}
+	delta, more := testRead(t, s, rows[1].Seq)
+	if more || len(delta) != 1 {
+		t.Fatal("incremental read did not return the edited page")
+	}
+	if err := json.Unmarshal(delta[0].Doc, &got); err != nil {
+		t.Fatal(err)
+	}
+	if got["parentPageId"] != "collection" || got["html"] != "<p>更新后的虚构正文</p>" || got["year"] != float64(2026) {
+		t.Fatal("incremental edit lost page hierarchy, metadata, or body")
+	}
+}
+
 func TestStorePersistenceAndConflicts(t *testing.T) {
 	s, dir, key := testStore(t)
 	note := map[string]any{"kind": "note", "html": "<p>synthetic confidential marker</p>"}

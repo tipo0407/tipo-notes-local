@@ -15,7 +15,7 @@
   const ui = (zh, en) => language === 'en' ? en : zh
 
   let setupToken = new URLSearchParams(location.hash.slice(1)).get('setup')
-  if (location.hash) history.replaceState(null, '', location.pathname + location.search)
+  if (location.hash && !/^#page=[\w-]{1,80}$/.test(location.hash)) history.replaceState(null, '', location.pathname + location.search)
   let token = null
   let mode = 'loading'
   let message = null
@@ -170,7 +170,7 @@
     if(loaded){hide();return}
     if(!loadingScripts) loadingScripts=(async()=>{
       for(const path of ['/files.js','/sync.js','/markdown-it.min.js','/markdown.js','/imports.js','/sunset.js','/print.js',
-        '/pdf-engine.js','/pdf-viewer.js','/reader.js','/notes.js'])await loadScript(path)
+        '/pdf-engine.js','/pdf-viewer.js','/page-graph.js','/pages.js','/reader.js','/anthology.js','/notes.js'])await loadScript(path)
       notesCommand=window.tipoCommand
       notesQuit=window.tipoCanQuit
       notesLock=window.tipoLock
